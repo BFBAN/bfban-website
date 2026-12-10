@@ -687,7 +687,7 @@ async (req, res, next) => {
  *       200:
  *         description: admin.setUserRole.ok
  */
-router.post('/setUserRole', verifyJWT, allowPrivileges(["super", "root", "dev"]), [
+router.post('/setUserRole', apiBurstLimiter, verifyJWT, allowPrivileges(["super", "root", "dev"]), [
     checkbody('data.id').isInt({min: 0}),
     checkbody('data.action').isIn(['grant', 'revoke']),
     checkbody('data.role').isIn(['normal', 'admin', 'bot', 'super', 'dev', 'volunteer', 'blacklisted', 'freezed'])
