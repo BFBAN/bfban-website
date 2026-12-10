@@ -124,12 +124,27 @@ CREATE TABLE IF NOT EXISTS `storage_items` (
   `size` int unsigned NOT NULL DEFAULT '0',
   `byUserId` int DEFAULT '0',
   `fileId` varchar(255) DEFAULT '',
+  `provider` enum('onedrive','googleDrive') NOT NULL DEFAULT 'onedrive',
   `createTime` datetime DEFAULT (now()),
   PRIMARY KEY (`id`),
-  KEY `fileId` (`fileId`)
+  KEY `fileId` (`fileId`),
+  KEY `storage_items_filename` (`filename`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 -- 数据导出被取消选择。
+
+CREATE TABLE IF NOT EXISTS `storage_uploads` (
+  `filename` varchar(64) NOT NULL,
+  `byUserId` int NOT NULL,
+  `size` int unsigned NOT NULL,
+  `mimeType` varchar(100) NOT NULL,
+  `fileId` varchar(255) NOT NULL,
+  `uploadUrl` text NOT NULL,
+  `nextOffset` int unsigned NOT NULL DEFAULT 0,
+  `expiresAt` datetime NOT NULL,
+  PRIMARY KEY (`filename`),
+  KEY `storage_uploads_user_expiry` (`byUserId`, `expiresAt`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 -- 导出  表 bfban_2.0.storage_quotas 结构
 CREATE TABLE IF NOT EXISTS `storage_quotas` (

@@ -12,7 +12,8 @@
           </Button>
           <UploadWidget ref="uploadWidget"
                         :uploadWidgetTypeArray="['upload']"
-                        @finish="getMediaList"></UploadWidget>
+                        accept="image/*,video/mp4,video/webm,video/ogg,.zip"
+                        @finish="refreshMedia"></UploadWidget>
         </Col>
         <Col span="8" v-if="media.data.usedStorageQuota && media.data.totalStorageQuota">
           <Poptip placement="bottom-end" trigger="hover" width="400">
@@ -61,7 +62,6 @@
       </Row>
 
       <Table :border="false"
-             :load-data="handleLoadData"
              :columns="media.columns"
              :data="media.list"
              class="media-content"></Table>
@@ -79,12 +79,13 @@
           @on-change="handlePageChange"
           @on-page-size-change="handlePageSizeChange"
           :page-size="media.limit"
-          :current="media.skip"/>
+          :current="media.skip"
+          :total="media.total"/>
   </div>
 </template>
 
 <script>
-import {api, http, http_token} from "@/assets/js";
+import {api, http_token, upload} from "@/assets/js";
 
 import VueViewer from 'v-viewer'
 import Vue from "vue";
@@ -104,8 +105,6 @@ export default {
     return {
       loadList: true,
       loadStatus: true,
-      file: {name: ''},
-      service_upload: api['service_upload'],
       media: {
         columns: [
           {
@@ -118,7 +117,7 @@ export default {
                 props: {
                   isPoptip: false,
                   text: params.row.filename,
-                  href: `${http.location()}service/file?filename=${params.row.filename}`
+                  href: upload.fileURL(params.row.filename)
                 }
               })
             }
@@ -149,76 +148,46 @@ export default {
           {
             key: 'btn',
             render: (h, params) => {
-              const buttonType = this.getButtonType(params.row.filename);
-              let buttonText = this.$i18n.t('profile.chat.look');
-              let buttonAction;
-
-              if (buttonType === 'view') {
-                buttonText = this.$i18n.t('profile.chat.look');
-                buttonAction = () => {
-                  if (params.row.load) return;
-                  this.queryMediaDetail(params.row.filename);
-                };
-              } else if (buttonType === 'download') {
-                const newDownloadURL = `${http.location()}service/file?filename=${params.row.filename}`;
-                buttonText = this.$i18n.t('profile.chat.download');
-                buttonAction = () => {
-                  window.location.href = newDownloadURL;
-                };
+              const name = params.row.filename;
+              const url = upload.fileURL(name);
+              const isImage = /\.(png|jpe?g|gif|webp)$/i.test(name);
+              const label = this.$t(/\.zip$/i.test(name) ? 'profile.chat.download' : 'profile.chat.look');
+              if (isImage) {
+                return h('Button', {on: {click: () => this.openViewImage(name, url)}}, label);
               }
-
               return h('Button', {
-                props: {
-                  loading: params.row.load
-                },
-                on: {
-                  click: buttonAction
-                }
-              }, buttonText);
+                props: {to: url, target: '_blank'},
+                attrs: {rel: 'noopener noreferrer'},
+              }, label);
             }
           }
         ],
         images: {},
-        selectFileId: '',
         data: {},
         list: [],
         limit: 10,
-        skip: 1
+        skip: 1,
+        total: 0
       }
     }
   },
   created() {
     this.http = http_token.call(this);
-    this.getMedia();
-    this.getMediaList();
+    this.refreshMedia();
   },
   methods: {
-    handleLoadData(item, callback) {
-      setTimeout(() => {
-        const data = [
-          {
-            id: '10100',
-            name: 'John Brown',
-            age: 18,
-            address: 'New York No. 1 Lake Park'
-          },
-          {
-            id: '10101',
-            name: 'Joe Blackn',
-            age: 30,
-            address: 'Sydney No. 1 Lake Park'
-          }
-        ];
-        callback(data);
-      }, 2000);
-    },
     handlePageChange(num) {
       this.media.skip = num;
-      this.getMedia();
+      this.getMediaList();
     },
     handlePageSizeChange(num) {
       this.media.limit = num;
+      this.media.skip = 1;
+      this.getMediaList();
+    },
+    refreshMedia() {
       this.getMedia();
+      this.getMediaList();
     },
     /**
      * 全屏查看图片
@@ -259,58 +228,21 @@ export default {
       this.http.get(api["service_myFiles"], {
         params: {
           limit: this.media.limit,
-          skip: this.media.skip - 1,
+          skip: (this.media.skip - 1) * this.media.limit,
         }
       }).then(res => {
         const d = res.data;
         if (d.success === 1) {
-          d.data.map(i => i = Object.assign(i, {
-            _loading: false,
-            load: false,
-            size: this.onUnitConversion(i.size),
-            children: []
-          }));
-
-          this.media.list = d.data;
+          this.media.list = d.data.map(file => ({...file, size: this.onUnitConversion(file.size)}));
+          this.media.total = d.total;
+        } else {
+          this.$Message.error(d.message || d.code);
         }
-
+      }).catch(error => {
+        this.$Message.error(error.message);
+      }).finally(() => {
         this.loadList = false;
-      })
-    },
-    /**
-     * 查询文件详情
-     */
-    queryMediaDetail(name) {
-      this.media.selectFileId = name;
-
-      for (let i = 0; i < this.media.list.length; i++) {
-        if (this.media.list[i].filename == name)
-          this.media.list[i].load = true
-      }
-      for (let i = 0; i < this.media.list.length; i++) {
-        if (this.media.list[i].filename == name) {
-          // 修改 downloadURL
-          const requestUploadName = http.CONF['requestUploadName'],
-              getUrlData = http.CONF.child[requestUploadName],
-              origin = `${getUrlData.protocol || 'http'}://${getUrlData.host}${getUrlData.pathname}`;
-
-          const newDownloadURL = `${origin}api/service/file?filename=${this.media.list[i].filename}`;
-          this.openViewImage(this.media.list[i].filename, newDownloadURL);
-        }
-      }
-      for (let i = 0; i < this.media.list.length; i++) {
-        if (this.media.list[i].filename == name)
-          this.media.list[i].load = false
-      }
-    },
-    getButtonType(filename) {
-      const extension = filename.split('.').pop().toLowerCase();
-      if (['png', 'jpg', 'jpeg', 'gif'].includes(extension)) {
-        return 'view';
-      } else if (extension === 'zip') {
-        return 'download';
-      }
-      return 'default';
+      });
     },
     /**
      * Storage unit conversion

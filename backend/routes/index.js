@@ -1151,7 +1151,8 @@ async (req, res, next) => {
                     .count('* as total')
                     .then(result => result[0].total);
 
-                result.data = commentArray;
+                result.data = commentArray.map(comment => comment.type === 'banAppeal'
+                    ? {...comment, content: misc.redactAppealAttachment(comment.content)} : comment);
                 result.total = commentTotal;
             }
                 break;

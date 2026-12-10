@@ -63,7 +63,7 @@
               <Tag>file</Tag>
             </Col>
             <Col flex="1">
-              <p><b>{{ i.filename }}</b></p>
+              <p><a :href="fileURL(i.filename)" target="_blank" rel="noopener noreferrer">{{ i.filename }}</a></p>
               <div>
                 <Time :time="i.createTime" :type="'datetime'"></Time>
                 <Divider type="vertical"/>
@@ -73,7 +73,7 @@
               </div>
             </Col>
             <Col>
-              <Button @click="deleteFileItem(i.filename)">
+              <Button @click="deleteFileItem(i.filename)" :disabled="deleteFileLoading">
                 <Icon type="md-trash"/>
               </Button>
             </Col>
@@ -98,7 +98,7 @@
 </template>
 
 <script>
-import {api, http_token, util} from "@/assets/js";
+import {api, http_token, upload, util} from "@/assets/js";
 
 import Empty from "@/components/Empty";
 import BusinessCard from "@/components/BusinessCard";
@@ -168,6 +168,9 @@ export default {
     this.getFiles();
   },
   methods: {
+    fileURL(filename) {
+      return upload.fileURL(filename);
+    },
     /**
      * 获取文件列表
      */
@@ -184,12 +187,16 @@ export default {
       if (this.createTimeTo) fromData.data.createTimeTo = this.createTimeTo;
 
       this.filesLoading = true;
-      this.http.post(api['service_files'], {data: fromData}).then(res => {
+      return this.http.post(api['service_files'], {data: fromData}).then(res => {
         const d = res.data;
         if (d.success === 1) {
           this.files = d.data;
           this.total = d.total;
+        } else {
+          this.$Message.error(d.message || d.code);
         }
+      }).catch(error => {
+        this.$Message.error(error.message);
       }).finally(() => {
         this.filesLoading = false;
       });
@@ -197,38 +204,44 @@ export default {
     /**
      * 删除文件
      */
-    deleteFileItem(filename) {
+    async deleteFileItem(filename) {
       if (this.deleteFileLoading) return;
 
       this.deleteFileLoading = true;
 
-      this.http.delete(api['service_file'], {data: {filename: filename}}).then(res => {
-        const d = res.data;
-        if (d.success === 1) {
-          this.$Message.success("error");
-          return;
+      try {
+        const {data} = await this.http.delete(api.service_file, {data: {filename}});
+        if (data.success !== 1) {
+          this.$Message.error(data.message || data.code);
+        } else {
+          this.$Message.success(this.$t("basic.tip['deleteFile.ok']"));
+          if (this.files.length === 1 && this.skip > 1) this.skip -= 1;
+          await this.getFiles();
         }
-
-        this.$Message.error(d.message || d.code);
-      }).finally(() => {
+      } catch (error) {
+        this.$Message.error(error.message);
+      } finally {
         this.deleteFileLoading = false;
-      });
+      }
     },
     resetFormData() {
       this.userId = "";
       this.createTimeFrom = 0;
       this.createTimeTo = 0;
+      this.skip = 1;
 
       this.$refs["filesPoptip"].handleClose();
       this.$refs["filesFunnel"].resetFields();
+      this.getFiles();
     },
     subimtFormData() {
+      this.skip = 1;
       this.getFiles();
-      this.resetFormData();
+      this.$refs.filesPoptip.handleClose();
     },
     handleCDatepicker(date) {
-      this.createTimeFrom = new Date(date[0]).getTime();
-      this.createTimeTo = new Date(date[1]).getTime();
+      this.createTimeFrom = date[0] ? new Date(`${date[0]}T00:00:00`).getTime() : 0;
+      this.createTimeTo = date[1] ? new Date(`${date[1]}T23:59:59.999`).getTime() : 0;
 
       this.skip = 1;
     },

@@ -15,6 +15,7 @@ const staticConfigerKeys = [
     "cloudflare",
     "github",
     "mail",
+    "googleDrive",
     "services",
 ];
 

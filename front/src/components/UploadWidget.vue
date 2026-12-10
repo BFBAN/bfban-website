@@ -36,8 +36,7 @@
           <Upload
               class="upload-mode"
               action=""
-              accept="image/*"
-              multiple
+              :accept="accept"
               paste
               type="drag"
               :headers="headers"
@@ -111,17 +110,15 @@
               :autoCrop="vueCropper.autoCrop"
           ></vue-Cropper>
         </template>
-        <div v-else>
-          <div class="see-mode">
-            不支持编辑
-          </div>
-        </div>
+        <Spin v-else-if="updataIcon" class="see-mode" size="large" />
       </div>
 
       <div v-if="currentIndex == 2">
         <div class="see-mode" v-if="currentFileType.indexOf('image') >= 0">
           <img :src="insertValue" height="100%"/>
         </div>
+        <video v-else-if="currentFileType.startsWith('video/')" :src="insertValue" controls preload="metadata"
+               style="max-width: 100%"></video>
         <div class="see-mode" v-else>
           <div>{{ currentFileType }}</div>
           <p><a :href="insertValue" target="_blank">{{ insertValue }}</a></p>
@@ -143,7 +140,7 @@
               </Button>
             </Col>
           </template>
-          <template v-if="currentIndex == 1">
+          <template v-if="currentIndex == 1 && currentFileType.startsWith('image/')">
             <Col flex="1">
               <Checkbox v-model="ignore">{{ $t('textarea.originalImage') }}</Checkbox>
             </Col>
@@ -187,6 +184,7 @@ export default {
         return ['url', 'upload', 'media'];
       }
     },
+    accept: {type: String, default: 'image/*'},
   },
   components: {Empty, VueCropper},
   watch: {
@@ -293,7 +291,7 @@ export default {
       // 上传
       await upload.on(file).then(res => {
         if (res && res.code >= 1) {
-          this.currentIndex += 1;
+          this.currentIndex = 2;
           this.insertValue = res.url;
         }
       }).catch(err => {
@@ -307,22 +305,24 @@ export default {
      * 选择文件
      * @file type is new File
      */
-    async handleBeforeSelectFile(file) {
-      const that = this;
-
-      if (file.length <= 1) return;
-
-      let reader = new FileReader();
-      reader.readAsDataURL(file);
-
+    handleBeforeSelectFile(file) {
+      if (this.updataIcon) return false;
       this.currentFileType = file.type;
+      if (!file.type.startsWith('image/')) {
+        if (this.accept !== 'image/*') {
+          this.currentIndex = 1;
+          this.onAfterUpload(file);
+        }
+        return false;
+      }
 
-      // file() -> blob()
-      reader.addEventListener('loadend', function () {
-        that.vueCropper.img = reader.result;
-        that.vueCropper.name = file.name;
-        that.currentIndex += 1;
+      const reader = new FileReader();
+      reader.addEventListener('load', () => {
+        this.vueCropper.img = reader.result;
+        this.vueCropper.name = file.name;
+        this.currentIndex = 1;
       });
+      reader.readAsDataURL(file);
 
       // 不使用upload组件的内置上传
       return false;
@@ -358,7 +358,7 @@ export default {
       this.http.get(api["service_myFiles"], {
         params: {
           limit: this.media.limit,
-          skip: this.media.skip - 1,
+          skip: (this.media.skip - 1) * this.media.limit,
         }
       }).then(res => {
         const d = res.data;
@@ -370,42 +370,21 @@ export default {
     /**
      * 查询文件详情
      */
-    async queryMediaDetail(name) {
-      this.media.load = true;
-      let res = await http.get(api["service_file"], {
-        params: {
-          filename: name,
-          explain: true
-        }
-      });
-      this.currentFileType = res.data.data.mimeType;
-      this.media.load = false;
-      return res;
-    },
-    /**
-     * 从媒体库插入
-     * @param index
-     */
     async selectMediaFile(index) {
-      if (this.media.data[index].load) return;
-
-      this.media.data[index].load = true;
-      let res = await this.queryMediaDetail(this.media.data[index].filename);
-
-      if (res.data.success === 1) {
-        const requestUploadName = http.CONF['requestUploadName'],
-            getUrlData = http.CONF.child[requestUploadName],
-            origin = `${getUrlData.protocol || 'http'}://${getUrlData.host}${getUrlData.pathname}`;
-
-        this.insertValue = `${origin}service/file?filename=${this.media.data[index].filename}`;
+      const file = this.media.data[index];
+      if (this.media.load) return;
+      this.media.load = true;
+      try {
+        const {data} = await http.get(api.service_file, {params: {filename: file.filename, explain: true}});
+        if (data.success !== 1) throw new Error(data.message || data.code);
+        this.currentFileType = data.data.mimeType;
+        this.insertValue = upload.fileURL(file.filename);
         this.currentIndex = 2;
-        this.media.data[index].load = false;
-        return;
+      } catch (error) {
+        this.$Message.error(error.message);
+      } finally {
+        this.media.load = false;
       }
-
-      this.media.data[index].load = false;
-      this.currentIndex = 0;
-      this.$Message.error(res.data.code);
     },
     /**
      * 重置表单

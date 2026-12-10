@@ -90,6 +90,19 @@ function fileSuffixByMIMEType(mimeType) {
     }
 }
 
+function redactAppealAttachment(content) {
+    try {
+        const appeal = JSON.parse(content);
+        if (appeal?.appealType === 'moss' && appeal.extendedLinks?.mossDownloadUrl !== undefined) {
+            delete appeal.extendedLinks.mossDownloadUrl;
+            return JSON.stringify(appeal);
+        }
+    } catch {
+        // Older appeals can contain plain text.
+    }
+    return content;
+}
+
 /** @param {import("stream").Readable} stream */
 function readStreamTillEnd(stream) {
     let content = Buffer.alloc(0);
@@ -110,6 +123,7 @@ export {
     validateFileName,
     validatePath,
     fileSuffixByMIMEType,
+    redactAppealAttachment,
     readStreamTillEnd,
     pipeline,
 };

@@ -3,6 +3,7 @@ import * as uuid from "uuid";
 import config from "../config.js";
 import logger from "../logger.js";
 import { siteEvent } from "./bfban.js";
+import {redactAppealAttachment} from "./misc.js";
 
 const webhookSupportEvent = ['stateChange', 'register', 'banAppeal','playerUpdate'];
 const webhookSubscriber = {
@@ -91,7 +92,7 @@ async function webhookbanAppeal(params) {
     webhookPayload.banAppeal.push({
         id: banAppeal.id,
         toPlayerId: banAppeal.toPlayerId,
-        content: banAppeal.content,
+        content: redactAppealAttachment(banAppeal.content),
         createTime: banAppeal.createTime
     });
 }
