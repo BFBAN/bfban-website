@@ -687,7 +687,7 @@ async (req, res, next) => {
  *       200:
  *         description: admin.setUserRole.ok
  */
-router.post('/setUserRole', verifyJWT, allowPrivileges(["super", "root", "dev"]), [
+router.post('/setUserRole', apiBurstLimiter, verifyJWT, allowPrivileges(["super", "root", "dev"]), [
     checkbody('data.id').isInt({min: 0}),
     checkbody('data.action').isIn(['grant', 'revoke']),
     checkbody('data.role').isIn(['normal', 'admin', 'bot', 'super', 'dev', 'volunteer', 'blacklisted', 'freezed'])
@@ -698,65 +698,62 @@ async (req, res, next) => {
         if (!validateErr.isEmpty())
             return res.status(400).json({error: 1, code: 'admin.setUserRole.bad', message: validateErr.array()});
 
-        /** @type {import("../typedef.js").User} */
-        const user = await db.select('*').from('users').where({id: req.body.data.id}).first();
-        if (!user)
-            return res.status(404).json({error: 1, code: 'admin.setUserRole.notFound'});
-        const role = req.body.data.role;
-        if (req.body.data.action === 'grant') {
-            const devCan = ['normal', 'bot', 'blacklisted', 'freezed', 'volunteer'],
-                superCan = ['normal', 'admin', 'blacklisted', 'freezed', 'volunteer'],
-                rootCan = ['normal', 'admin', 'bot', 'super', 'dev', 'blacklisted', 'freezed', 'volunteer'];
-            let flag = false;
-            // check if current user can grant such permission
-            flag = (userHasRoles(req.user, ['dev']) && devCan.includes(role)) ? true : flag;
-            flag = (userHasRoles(req.user, ['super']) && superCan.includes(role)) ? true : flag;
-            flag = (userHasRoles(req.user, ['root']) && rootCan.includes(role)) ? true : flag;
-            // check if user trying to grant 'blacklisted' or 'freezed' role to someone who have higher permission
-            flag = (['blacklisted', 'freezed'].includes(role) && user.privilege.filter(i => ['admin', 'super', 'dev', 'root'].includes(i)).length === 0) ? true : flag;
-            if (flag)
-                user.privilege = privilegeGranter(user.privilege, role);
-            else
-                return res.status(403).json({error: 1, code: 'admin.setUserRole.permissionDenied'});
-        } else {    // revoke permission
-            const devCanNot = ['dev', 'admin', 'super', 'root'],
-                superCanNot = ['super', 'root', 'dev'],
-                rootCanNot = ['root'];
-            let flag = false;
-            // check if current user can revoke such permission
-            flag = (userHasRoles(req.user, ['dev']) && !devCanNot.includes(role)) ? true : flag;
-            flag = (userHasRoles(req.user, ['super']) && !superCanNot.includes(role)) ? true : flag;
-            flag = (userHasRoles(req.user, ['root']) && !rootCanNot.includes(role)) ? true : flag;
-            if (flag)
-                user.privilege = privilegeRevoker(user.privilege, role);
-            else
-                return res.status(403).json({error: 1, code: 'admin.setUserRole.permissionDenied'});
-        }
-        await sendMessage(req.user.id, null, "command", JSON.stringify({
-            action: 'setUser',
-            target: user.id,
-            detail: `${req.body.data.action}:${role}`
-        }));
+        const {id, action, role} = req.body.data;
+        const rejection = await db.transaction(async trx => {
+            /** @type {import("../typedef.js").User} */
+            const user = await trx('users').select('id', 'privilege').where({id}).forUpdate().first();
+            if (!user)
+                return {status: 404, code: 'admin.setUserRole.notFound'};
+            if (action === 'grant') {
+                const devCan = ['normal', 'bot', 'blacklisted', 'freezed', 'volunteer'],
+                    superCan = ['normal', 'admin', 'blacklisted', 'freezed', 'volunteer'],
+                    rootCan = ['normal', 'admin', 'bot', 'super', 'dev', 'blacklisted', 'freezed', 'volunteer'];
+                let flag = false;
+                // check if current user can grant such permission
+                flag = (userHasRoles(req.user, ['dev']) && devCan.includes(role)) ? true : flag;
+                flag = (userHasRoles(req.user, ['super']) && superCan.includes(role)) ? true : flag;
+                flag = (userHasRoles(req.user, ['root']) && rootCan.includes(role)) ? true : flag;
+                // check if user trying to grant 'blacklisted' or 'freezed' role to someone who have higher permission
+                flag = (['blacklisted', 'freezed'].includes(role) && user.privilege.filter(i => ['admin', 'super', 'dev', 'root'].includes(i)).length === 0) ? true : flag;
+                if (flag)
+                    user.privilege = privilegeGranter(user.privilege, role);
+                else
+                    return {status: 403, code: 'admin.setUserRole.permissionDenied'};
+            } else {    // revoke permission
+                const devCanNot = ['dev', 'admin', 'super', 'root'],
+                    superCanNot = ['super', 'root', 'dev'],
+                    rootCanNot = ['root'];
+                let flag = false;
+                // check if current user can revoke such permission
+                flag = (userHasRoles(req.user, ['dev']) && !devCanNot.includes(role)) ? true : flag;
+                flag = (userHasRoles(req.user, ['super']) && !superCanNot.includes(role)) ? true : flag;
+                flag = (userHasRoles(req.user, ['root']) && !rootCanNot.includes(role)) ? true : flag;
+                if (flag)
+                    user.privilege = privilegeRevoker(user.privilege, role);
+                else
+                    return {status: 403, code: 'admin.setUserRole.permissionDenied'};
+            }
 
-        user.attr = JSON.stringify(user.attr)
-        user.subscribes = JSON.stringify(user.subscribes)
-        user.privilege = JSON.stringify(user.privilege)
+            const quota = initUserStorageQuota(user);
+            await trx('users').where({id}).update({privilege: JSON.stringify(user.privilege)});
+            await trx('storage_quotas').insert(quota).onConflict('userId')
+                .merge(['totalStorageQuota', 'maxFileNumber', 'maxTrafficQuota']);
 
-        await db('users').update(user).where({id: user.id});
-        const quota = initUserStorageQuota(user);
-        await db('storage_quotas').update({
-            totalStorageQuota: quota.totalStorageQuota,
-            maxFileNumber: quota.maxFileNumber,
-            maxTrafficQuota: quota.maxTrafficQuota
-        }).where({userId: user.id});
-        const {id, action} = req.body.data
-        await db('operation_log').insert({
-            byUserId: req.user.id,
-            toUserId: id,
-            action,
-            role: req.body.data.role,
-            createTime: new Date()
+            await sendMessage(req.user.id, null, 'command', JSON.stringify({
+                action: 'setUser',
+                target: user.id,
+                detail: `${action}:${role}`
+            }), trx);
+            await trx('operation_log').insert({
+                byUserId: req.user.id,
+                toUserId: id,
+                action,
+                role,
+                createTime: new Date()
+            });
         });
+        if (rejection)
+            return res.status(rejection.status).json({error: 1, code: rejection.code});
         return res.status(200).json({success: 1, code: 'admin.setUserRole.ok'});
     } catch (err) {
         next(err);
