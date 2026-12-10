@@ -19,7 +19,7 @@ const chunkSize = 8 * 1024 * 1024;
 const largeLimit = 2_000_000_000;
 const driveChunkAlignment = 256 * 1024;
 const filenameQuery = query('filename').isString().isLength({min: 1, max: 64});
-const uploadAuth = [apiBurstLimiter, verifyJWT, forbidPrivileges(['blacklisted', 'freezed'])];
+const uploadAuth = [verifyJWT, forbidPrivileges(['blacklisted', 'freezed'])];
 const readSmallBody = express.raw({type: () => true, limit: smallLimit, inflate: false});
 const readChunkBody = express.raw({type: () => true, limit: chunkSize, inflate: false});
 
@@ -281,7 +281,7 @@ router.delete('/file', apiBurstLimiter, verifyJWT, allowPrivileges(['root', 'dev
  *       201:
  *         description: upload.success
  */
-router.put('/upload', uploadAuth, [
+router.put('/upload', apiBurstLimiter, uploadAuth, [
     header('Content-Length').isInt({min: 0, max: smallLimit}),
     header('Content-Type').isMimeType(),
 ], validate('upload.bad'), readSmallBody, handle('upload.error', async (req, res) => {
@@ -291,7 +291,7 @@ router.put('/upload', uploadAuth, [
     const suffix = fileSuffixByMIMEType(mimeType);
     if (!suffix) return fail(res, 415, 'upload.unsupport', 'Unsupported media type');
     const size = Number(contentLength);
-    if (!Buffer.isBuffer(req.body) || req.body.length !== size) return fail(res, 400, 'upload.bad');
+    if (!Buffer.isBuffer(req.body) || Buffer.byteLength(req.body) !== size) return fail(res, 400, 'upload.bad');
 
     const name = generatedFilename(suffix);
     let uploadedId;
@@ -326,7 +326,7 @@ router.put('/upload', uploadAuth, [
  *       201:
  *         description: Upload URL and chunk size
  */
-router.post('/uploadBigFile', uploadAuth, [
+router.post('/uploadBigFile', apiBurstLimiter, uploadAuth, [
     body('data.size').isInt({min: 1, max: largeLimit}).toInt(),
     body('data.mimeType').isMimeType(),
     body('data.useWorker').optional().isBoolean({strict: true}),
@@ -358,7 +358,7 @@ router.post('/uploadBigFile', uploadAuth, [
     res.set('Cache-Control', 'no-store').status(201).json({success: 1, code: 'upload.success', data});
 }));
 
-router.post('/uploadBigFile/:filename/complete', uploadAuth,
+router.post('/uploadBigFile/:filename/complete', apiBurstLimiter, uploadAuth,
     param('filename').isLength({min: 1, max: 64}), validate('upload.bad'),
     handle('uploadBigFile.error', async (req, res) => {
         const key = {filename: req.params.filename, byUserId: req.user.id};
@@ -381,7 +381,7 @@ router.post('/uploadBigFile/:filename/complete', uploadAuth,
         res.json({success: 1, code: 'upload.success', data: {...result, complete: true}});
     }));
 
-router.put('/uploadBigFile/:filename', uploadAuth, [
+router.put('/uploadBigFile/:filename', apiBurstLimiter, uploadAuth, [
     param('filename').isLength({min: 1, max: 64}),
     header('Content-Length').isInt({min: 1, max: chunkSize}),
     header('Content-Range').matches(/^bytes \d{1,10}-\d{1,10}\/\d{1,10}$/),
@@ -390,7 +390,7 @@ router.put('/uploadBigFile/:filename', uploadAuth, [
     if (typeof range !== 'string') return fail(res, 400, 'upload.badRange');
     const [start, end, total] = range.match(/\d+/g).map(Number);
     const length = end - start + 1;
-    if (start > end || end >= total || !Buffer.isBuffer(req.body) || req.body.length !== length ||
+    if (start > end || end >= total || !Buffer.isBuffer(req.body) || Buffer.byteLength(req.body) !== length ||
         (end + 1 !== total && length % driveChunkAlignment !== 0))
         return fail(res, 400, 'upload.badRange');
 
