@@ -1,4 +1,4 @@
-importScripts("/precache-manifest.b44be195495a8fcceb43e5cfc2a53716.js", "https://storage.googleapis.com/workbox-cdn/releases/4.3.1/workbox-sw.js");
+importScripts("/precache-manifest.9b9afe20b4ed71bf24bf8b770bb875fb.js", "https://storage.googleapis.com/workbox-cdn/releases/4.3.1/workbox-sw.js");
 
 /* eslint-disable no-console */
 import { register } from 'register-service-worker'

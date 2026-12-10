@@ -208,6 +208,7 @@
       }
     },
     "tip": {
+      "deleteFile.ok": "文件已删除",
       "search.bad": "搜索发生错误，请联系管理员 {message}",
       "search.success": "搜索成功",
       "search.notExist": "未找到数据",
