@@ -72,7 +72,8 @@ const msalConfig = {
                         // I guess if the read happened during the write, it will get a dirty content.
                         // And the dirty content will ruin the token cache, making the session invalid.
                         // So we might need to make the write atomic.
-                        await fs.promises.writeFile(tokenCachePath + '.tmp', context.tokenCache.serialize());
+                        await fs.promises.writeFile(tokenCachePath + '.tmp', context.tokenCache.serialize(), {mode: 0o600});
+                        await fs.promises.chmod(tokenCachePath + '.tmp', 0o600);
                         await fs.promises.rename(tokenCachePath + '.tmp', tokenCachePath);
                     }
                 } catch (err) {
@@ -188,7 +189,7 @@ app.get('/msAuthCallback', async (req, res, next) => {
             msUserHomeId = msResponse.account.homeAccountId;
         else
             throw new Error("no account info found in msLoginCallback");
-        logger.info(`msLoginCallback userId:${msUserHomeId} accessToken:${msResponse.accessToken}`);
+        logger.info('Microsoft Graph authorization completed.');
         res.status(200).json({success: 1, data: {userId: msUserHomeId, accessToken: msResponse.accessToken}});
     } catch (err) {
         logger.error('msLoginCallback:', err.stack)
@@ -196,9 +197,11 @@ app.get('/msAuthCallback', async (req, res, next) => {
     }
 });
 
+const driveItemId = /^[A-Za-z0-9_-]+(?:![A-Za-z0-9_-]+)?$/;
+
 app.get('/file', [
     checkOneOf([
-        checkquery('id').isAlphanumeric('en-US', {ignore: '-_'}),
+        checkquery('id').isString().matches(driveItemId),
         checkquery('path').isString().custom((val) => {
             if (validatePath(val) && val != '/')
                 return true;
@@ -243,7 +246,7 @@ async (req, res, next) => {
 
 app.delete('/file', [
     checkOneOf([
-        checkquery('id').isAlphanumeric('en-US', {ignore: '-_'}),
+        checkquery('id').isString().matches(driveItemId),
     ])
 ], async (req, res, next) => {
     const validateErr = validationResult(req);
@@ -465,6 +468,6 @@ app.use((err, req, res, next) => { // error handler
     res.status(500).json({error: 1, code: 'server.error', message: err.message});
 });
 
-app.listen(svcConfig.port, () => {
+app.listen(svcConfig.port, svcConfig.address, () => {
     logger.success(`Service start at ${svcConfig.address}:${svcConfig.port}`);
 });
