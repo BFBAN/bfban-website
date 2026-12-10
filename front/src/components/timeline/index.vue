@@ -1,5 +1,5 @@
 <script>
-import {account_storage, api, application, http_token, util} from "@/assets/js";
+import {account_storage, api, application, http_token, upload, util} from "@/assets/js";
 
 import UserAvatar from "@/components/UserAvatar.vue";
 import BusinessCard from "@/components/BusinessCard.vue";
@@ -95,6 +95,10 @@ export default new application({
     this.loadData();
   },
   methods: {
+    mossFileURL(value) {
+      if (/^[\w-]{1,60}\.zip$/i.test(value)) return upload.fileURL(value);
+      return /^https?:\/\//i.test(value) ? value : '';
+    },
     async loadData() {
       const {page = 0, order = 'asc'} = this.$route.query;
 
@@ -664,7 +668,7 @@ export default new application({
                     </Card>
                   </Badge>
                   <EditLinks slot="content"
-                             :links="l.content.extendedLinks.mossDownloadUrl"
+                             :links="mossFileURL(l.content.extendedLinks.mossDownloadUrl)"
                              :isReadonly="true"></EditLinks>
                 </Poptip>
               </Col>

@@ -1,5 +1,7 @@
 # 怎么使用 BFBAN v2.0 的 msGraphAPI
 
+当前版本的新上传使用 [Google Drive](google-drive-storage.md)。本页记录旧 OneDrive 服务的授权和上传流程，供维护历史文件时参考。
+
 1. 初始化
 
    Request:

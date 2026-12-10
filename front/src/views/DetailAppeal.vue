@@ -130,10 +130,10 @@
               <FormItem :label="$t('detail.appeal.deal.userGeneratedMossFile')"
                         :rules="{required: true, validator: checkAppealAttachmentsFile, trigger: 'change'}"
                         :prop="'extendedLinks.appendix'">
-                <Upload multiple
+                <Upload
                         type="drag"
                         action=""
-                        accept="application/*"
+                        accept=".zip"
                         :before-upload="handleFileMossUpload">
                   <div style="padding: 20px 0" :class="appeal.appendixStateStyle">
                     <Icon type="md-document" size="52"></Icon>
@@ -397,7 +397,8 @@ export default new application({
           that.appeal.appendixStateStyle = 'ivu-alert-warning';
           if (res.message) that.$Message.error(res.message);
         }
-      })
+      });
+      return false;
     },
     /**
      * 清除Moss File选择的数据
@@ -406,87 +407,31 @@ export default new application({
       this.appeal.appendix = null;
       this.appeal.appendixStateStyle = '';
     },
-    /**
-     * 提交申诉
-     * @returns {boolean}
-     */
-    handleAppeal() {
+    async handleAppeal() {
+      if (this.appeal.load) return;
+      this.appeal.load = true;
       try {
         const type = this.appeal.type;
         const content = this.appeal.content || this.$refs[`${type}_textareaAppealContent`].editorContent;
+        const valid = await new Promise(resolve => this.$refs[`detailAppealForm_${type}`].validate(resolve));
+        if (!valid) return;
 
-        this.appeal.load = true;
+        const appealData = {toPlayerId: this.cheater.id, appealType: type, content};
+        const {videoLink, btrLink} = this.appeal.fromData.extendedLinks;
+        if (type === 'moss') {
+          const {filename} = await upload.on(this.appeal.appendix);
+          appealData.extendedLinks = {videoLink, btrLink, mossDownloadUrl: filename};
+        } else if (type === 'farm') {
+          appealData.extendedLinks = {btrLink};
+        }
 
-        // 验证表单
-        this.$refs[`detailAppealForm_${type}`].validate(async (valid) => {
-          if (!valid) return;
-
-          let appealDataFormData = {
-            data: {
-              data: {
-                toPlayerId: this.cheater.id,
-                appealType: this.appeal.type,
-                content: content
-              }
-            }
-          };
-
-          switch (type) {
-            case 'moss':
-              appealDataFormData.data.data = Object.assign(appealDataFormData.data.data, {
-                extendedLinks: {
-                  videoLink: this.appeal.fromData.extendedLinks.videoLink,
-                  btrLink: this.appeal.fromData.extendedLinks.btrLink
-                }
-              });
-
-              await upload.on(this.appeal.appendix)
-                  .then(res => {
-                    if (res && res.code >= 1) {
-                      appealDataFormData.data.data = Object.assign(appealDataFormData.data.data, {
-                        extendedLinks: {
-                          mossDownloadUrl: res.filename
-                        }
-                      });
-                      return;
-                    }
-
-                    this.$Message.error(res.message || res.code);
-                  })
-                  .catch(err => {
-                    this.$Message.error(err.message || err.code);
-                  })
-                  .finally(() => {
-                    this.appeal.load = false;
-                    message.playSendVoice();
-                  });
-              break;
-            case 'farm':
-              appealDataFormData.data.data = Object.assign(appealDataFormData.data.data, {
-                extendedLinks: {
-                  btrLink: this.appeal.fromData.extendedLinks.btrLink
-                }
-              });
-              break;
-            case 'none':
-            default:
-              // No additional data for 'none' type
-          }
-
-          // Then, submit the appeal
-          const res = await this.http.post(api["player_banAppeal"], appealDataFormData);
-          const d = res.data;
-
-          if (d.success === 1) {
-            this.$Message.success(this.$t(`basic.tip['${d.code}']`));
-            this.appeal.show = false;
-          } else {
-            this.$Message.error(this.$t(`basic.tip['${d.code}']`, {
-              message: d.message || ""
-            }));
-          }
-        })
-
+        const {data} = await this.http.post(api.player_banAppeal, {data: {data: appealData}});
+        if (data.success === 1) {
+          this.$Message.success(this.$t(`basic.tip['${data.code}']`));
+          this.appeal.show = false;
+        } else {
+          this.$Message.error(this.$t(`basic.tip['${data.code}']`, {message: data.message || ''}));
+        }
       } catch (error) {
         this.$Message.error(error.message || error.code);
         this.$emit('success');
@@ -494,8 +439,6 @@ export default new application({
         this.appeal.load = false;
         message.playSendVoice();
       }
-
-      return false;
     },
     /**
      * 重置表单

@@ -1,0 +1,4 @@
+.cloudflare/
+.dev.vars*
+.env*
+!package-lock.json

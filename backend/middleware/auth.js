@@ -27,7 +27,7 @@ async function verifyAllowPrivilege(req, res, next) {
 }
 
 /** @param {express.Request} req @param {express.Response} res @param {express.NextFunction} next */
-async function verifyJWT(req, res, next) {
+async function verifyJWT(req, res, next, optional = false) {
     try {
         if (config.__DEBUG__ && req.get('x-whosdaddy') && req.get('x-whosdaddy-p')) {    // DEBUG !!
             /** @type {import("../typedef.js").User} */
@@ -37,31 +37,43 @@ async function verifyJWT(req, res, next) {
             return next();
         }
         const token = req.get('x-access-token');
+        if (!token && optional) return next();
         /** @type {{userId:number, username:string, privilege:string[], signWhen:number, visitType: String, expiresIn:number}} */
         let decodedToken;
         try {
             decodedToken = await verifyJWTToken(token)
         } catch (err) {
+            if (optional) return next();
             return res.status(401).json({err: 1, code: 'user.tokenExpired'});
         }
         //console.log('token:'+JSON.stringify(decodedToken)); // DEBUG
         /** @type {import("../typedef.js").User} */
         const result = await db.select('*').from('users').where({id: decodedToken.userId, valid: 1}).first();
-              result.visitType = decodedToken.visitType; // Login type exposure
+        if (!result) {
+            if (optional) return next();
+            return res.status(401).json({error: 1, code: 'user.invalid'});
+        }
+        result.visitType = decodedToken.visitType; // Login type exposure
         delete result.subscribes; // useless, and may take up a lot of memory
         //console.log(result); // DEBUG
-        if (!result)
-            return res.status(401).json({error: 1, code: 'user.invalid'});
-        if (result.signoutTime > decodedToken.signWhen)
+        if (result.signoutTime > decodedToken.signWhen) {
+            if (optional) return next();
             return res.status(401).json({error: 1, code: 'user.tokenExpired'});
-        if (!decodedToken.visitType && !req.header("user-agent") && decodedToken.visitType != allowUserAgent(req.headers["user-agent"]))
+        }
+        if (!decodedToken.visitType && !req.header("user-agent") && decodedToken.visitType != allowUserAgent(req.headers["user-agent"])) {
+            if (optional) return next();
             return res.status(401).json({error: 1, code: 'user.tokenClientException'})
+        }
         /** @type {import("../typedef.js").User} */
         req.user = result;
         next();
     } catch (err) {
         next(err);
     }
+}
+
+function verifyOptionalJWT(req, res, next) {
+    return verifyJWT(req, res, next, true);
 }
 
 /** @param {string[]} agent */
@@ -102,30 +114,6 @@ function forbidPrivileges(roles = []) {
     }
 }
 
-/** @param roles */
-function verifySelfOrPrivilege(roles = []) {
-    /** @type {(req:express.Request&import("../typedef.js").User, res:express.Response, next:express.NextFunction)=>any} */
-    return function (req, res, next) {
-        const userRoles = req.user.privilege;
-        const superPrivileges = ['root', 'dev', 'super'];
-
-        // Check if the user has one of the super privileges
-        if (userRoles.some(role => superPrivileges.includes(role))) {
-            return next();
-        }
-        // Check if the user has one of the specified roles
-        if (userRoles.some(role => roles.includes(role))) {
-            return res.status(403).json({error: 1, code: 'user.permissionDenied'});
-        }
-        // Check if the user's originPersonaId matches the data's toOriginPersonaId
-        if (req.user.originPersonaId === req.body.data.toOriginPersonaId) {
-            return next();
-        }
-        // If none of the above conditions are met, deny access
-        return res.status(403).json({error: 1, code: 'user.permissionDenied'});
-    }
-}
-
 /**
  * disable access type
  * @param types
@@ -141,9 +129,9 @@ function forbidVisitTypes(types = []) {
 }
 
 export {
-    verifySelfOrPrivilege,
     verifyAllowPrivilege,
     verifyJWT,
+    verifyOptionalJWT,
     allowPrivileges,
     forbidPrivileges,
     forbidVisitTypes

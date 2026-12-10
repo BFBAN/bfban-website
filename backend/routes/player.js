@@ -6,16 +6,17 @@ import {body as checkbody, oneOf as checkOneof, query as checkquery, validationR
 import db from "../mysql.js";
 import config from "../config.js";
 import verifyCaptcha from "../middleware/captcha.js";
-import {allowPrivileges, forbidPrivileges, forbidVisitTypes, verifyJWT, verifySelfOrPrivilege} from "../middleware/auth.js";
+import {allowPrivileges, forbidPrivileges, forbidVisitTypes, verifyJWT, verifyOptionalJWT} from "../middleware/auth.js";
 import {cheatMethodsSanitizer, handleRichTextInput} from "../lib/user.js";
 import {siteEvent, stateMachine} from "../lib/bfban.js";
 import {userHasRoles} from "../lib/auth.js";
-import {batchSearchRateLimiter, commentRateLimiter, viewedRateLimiter} from "../middleware/rateLimiter.js";
+import {apiBurstLimiter, batchSearchRateLimiter, commentRateLimiter, viewedRateLimiter} from "../middleware/rateLimiter.js";
 import {texCoincidenceRatio, textSimilarityDiff} from "../lib/textDiff.js";
 import serviceApi, {ServiceApiError} from "../lib/serviceAPI.js";
 import logger from "../logger.js";
 import {SpamFormData, verifyDuplicateContent} from "../lib/akismet.js";
 import {getGravatarAvatar} from "../lib/gravatar.js";
+import {redactAppealAttachment} from "../lib/misc.js";
 
 const router = express.Router()
 
@@ -815,7 +816,7 @@ router.post('/reportById', verifyJWT, verifyCaptcha, forbidPrivileges(['freezed'
  *       400:
  *         description: viewed.bad
  */
-router.get('/timeline', [checkquery('dbId').optional().isInt({min: 0}), checkquery('userId').optional().isInt({min: 0}), checkquery('personaId').optional().isInt({min: 0}), checkquery('skip').optional().isInt({min: 0}), checkquery('limit').optional().isInt({
+router.get('/timeline', apiBurstLimiter, verifyOptionalJWT, [checkquery('dbId').optional().isInt({min: 0}), checkquery('userId').optional().isInt({min: 0}), checkquery('personaId').optional().isInt({min: 0}), checkquery('skip').optional().isInt({min: 0}), checkquery('limit').optional().isInt({
     min: 0,
     max: 100
 }), checkquery('order').optional().isIn(['asc', 'desc']), checkquery('subject').optional().isIn(['report', 'reply', 'judgement', 'banAppeal'])], /** @type {(req:express.Request, res:express.Response, next:express.NextFunction)} */
@@ -880,6 +881,8 @@ async (req, res, next) => {
             .select('comments.*', 'users.username', 'users.privilege')
             .whereIn('comments.id', replieIds).andWhere({'comments.valid': 1});
         quotes.forEach(i => {     // delete those unused keys
+            if (i.type === 'banAppeal' && !userHasRoles(req.user, ['root', 'dev', 'super', 'admin']))
+                i.content = redactAppealAttachment(i.content);
             for (let j of Object.keys(i)) if (typeof (i[j]) == 'undefined' || i[j] == null) delete i[j];
             delete i.valid;
         });
@@ -907,7 +910,7 @@ async (req, res, next) => {
  *       200:
  *         description: timeline.item.ok
  */
-router.get('/timeline/item', [
+router.get('/timeline/item', apiBurstLimiter, verifyOptionalJWT, [
     checkquery('id').isInt({min: 0}),
 ], async (req, res, next) => {
     try {
@@ -1413,7 +1416,7 @@ router.post('/restoreAdmin', verifyJWT, allowPrivileges(['admin_']),
  *       201:
  *         description: banAppeal.success
  */
-router.post('/banAppeal', verifyJWT, verifySelfOrPrivilege(['volunteer']), forbidPrivileges(['freezed', 'blacklisted']), commentRateLimiter.limiter([{
+router.post('/banAppeal', apiBurstLimiter, verifyJWT, forbidPrivileges(['freezed', 'blacklisted']), commentRateLimiter.limiter([{
     roles: ['admin', 'super', 'root', 'dev', 'bot'],
     value: 0
 }]), [checkbody('data.toPlayerId').isInt({min: 0}), checkbody('data.content').isString().trim().isLength({
@@ -1433,6 +1436,9 @@ async (req, res, next) => {
         /** @type {import("../typedef.js").Player} */
         const player = await db.select('*').from('players').where({id: req.body.data.toPlayerId}).first();
         if (!player) return res.status(404).json({error: 1, code: 'banAppeal.notFound', message: 'no such player'});
+        if (!userHasRoles(req.user, ['root', 'dev', 'super']) &&
+            (!req.user.originPersonaId || req.user.originPersonaId !== player.originPersonaId))
+            return res.status(403).json({error: 1, code: 'user.permissionDenied'});
         if (player.status !== 1 && player.status !== 2) return res.status(400).json({
             error: 1,
             code: 'banAppeal.noNeed',
@@ -1461,6 +1467,13 @@ async (req, res, next) => {
             if (diffHours < 24) return res.status(404).json({
                 error: 1, code: 'banAppeal.timeLimit', message: 'less than a day since the last appeal'
             });
+        }
+
+        const attachment = req.body.data.extendedLinks?.mossDownloadUrl;
+        if (req.body.data.appealType === 'moss' && attachment !== undefined) {
+            const file = typeof attachment === 'string' && /^[\w-]{1,60}\.zip$/i.test(attachment) &&
+                await db('storage_items').where({filename: attachment, byUserId: req.user.id}).first();
+            if (!file) return res.status(400).json({error: 1, code: 'banAppeal.bad', message: 'Invalid MOSS attachment'});
         }
 
         contentObject = timeLineItemSetAttributes(req.body.data);
@@ -1618,15 +1631,9 @@ function timeLineItemShowAttributes(item = {}, req) {
         case 'banAppeal':
             // New code to handle the content field
             if (isJSON(item.content)) {
-                const superPrivileges = ['root', 'dev', 'super'];
-                let contentAsMap = JSON.parse(item.content) ?? {};
-
-                // Check if the user's privilege doesn't contain 'admin' and 'dev' and 'root'
-                if (!item.privilege.some(role => superPrivileges.includes(role))) {
-                    // Check if appealType is 'moss' and if mossDownloadUrl exists
-                    // Delete the mossDownloadUrl field
-                    if (contentAsMap.appealType === 'moss' && contentAsMap.extendedLinks.hasOwnProperty('mossDownloadUrl')) delete contentAsMap.extendedLinks.mossDownloadUrl;
-                }
+                const content = userHasRoles(req.user, ['root', 'dev', 'super', 'admin'])
+                    ? item.content : redactAppealAttachment(item.content);
+                const contentAsMap = JSON.parse(content) ?? {};
 
                 item.content = {
                     appealType: contentAsMap.appealType,

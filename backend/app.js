@@ -3,7 +3,6 @@ import express from "express";
 import swaggerUi from "swagger-ui-express";
 import swaggerJsDoc from "swagger-jsdoc";
 import bodyParser from "body-parser";
-import cookieParser from "cookie-parser";
 import morgan from "morgan";
 
 import config from "./config.js";
@@ -72,7 +71,6 @@ app.use((req, res, next) => {
     next();
 });
 
-app.use(cookieParser());    // should throw it into trash bin
 app.use(morgan((tokens, req, res) => {
     const status = tokens.status(req, res);
     const base = `${tokens.status(req, res)} ${tokens.method(req, res)} ${tokens.url(req, res)} in ${tokens['response-time'](req, res)}ms`;
@@ -93,8 +91,9 @@ app.use(bodyParser.json());
 app.use((req, res, next) => {
     res.header('Access-Control-Allow-Origin', req.header('Origin') || '*'); // better than wildcard *
     res.header('Access-Control-Allow-Headers',
-        'Origin, X-Requested-With, Content-Type, Accept, x-access-token' + (config.__DEBUG__ ? ', x-whosdaddy, x-whosdaddy-p' : ''));  // DEBUG
-    res.header('Access-Control-Allow-Methods', 'GET,HEAD,OPTIONS,POST,PUT');
+        'Origin, X-Requested-With, Content-Type, Content-Range, Range, Accept, x-access-token' + (config.__DEBUG__ ? ', x-whosdaddy, x-whosdaddy-p' : ''));  // DEBUG
+    res.header('Access-Control-Allow-Methods', 'GET,HEAD,OPTIONS,POST,PUT,DELETE');
+    res.header('Access-Control-Expose-Headers', 'Accept-Ranges, Content-Range');
     res.header('Access-Control-Allow-Credentials', true);
     res.header('Cache-Control', "no-cache");
     next();

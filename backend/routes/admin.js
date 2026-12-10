@@ -10,10 +10,12 @@ import {generatePassword, privilegeGranter, privilegeRevoker, userHasRoles} from
 import {initUserStorageQuota, userDefaultAttribute, userSetAttributes} from "../lib/user.js";
 import {sendUserGeneratePasswordNotification} from "../lib/mail.js";
 import got from "got";
+import drive, {DriveError} from "../lib/googleDrive.js";
 import {ServiceApiError} from "../lib/serviceAPI.js";
 import * as misc from "../lib/misc.js";
 import logger from "../logger.js";
 import {siteEvent} from "../lib/bfban.js";
+import {apiBurstLimiter} from "../middleware/rateLimiter.js";
 
 const router = express.Router();
 
@@ -1685,6 +1687,26 @@ router.get('/verifications', verifyJWT, allowPrivileges(['dev', 'root']), [
             next(err);
         }
     });
+
+/**
+ * @swagger
+ * /api/admin/googleDriveStatus:
+ *   get:
+ *     tags: [admin]
+ *     summary: Check access to the Google Drive storage folder
+ *     responses:
+ *       200:
+ *         description: googleDriveStatus.ok
+ */
+router.get('/googleDriveStatus', apiBurstLimiter, verifyJWT, allowPrivileges(['root']), async (req, res, next) => {
+    try {
+        const data = await drive.checkFolder(config.googleDrive?.folderId);
+        res.json({success: 1, code: 'googleDriveStatus.ok', data});
+    } catch (error) {
+        if (!(error instanceof DriveError)) return next(error);
+        res.status(503).json({error: 1, code: 'googleDriveStatus.error', message: error.message});
+    }
+});
 
 /**
  * @swagger

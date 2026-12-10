@@ -208,6 +208,7 @@
       }
     },
     "tip": {
+      "deleteFile.ok": "File deleted",
       "search.bad": "Search error occurred, please contact the administrator {message}",
       "search.success": "Search successful",
       "search.notExist": "No data found",

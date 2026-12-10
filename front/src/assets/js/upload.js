@@ -1,229 +1,89 @@
-/**
- * 上传模块
- * 微软
- */
+import {http, api} from './index';
+import store from '@/store';
 
-import {http, api} from "./index"
-import store from '@/store'
-import Print from "./print"
-import Conf from "@/assets/js/conf";
+const smallFileLimit = 2 * 1024 * 1024;
+const legacyChunkSize = 10 * 1024 * 1024;
 
-export default class Upload extends (Print, Conf) {
-    FILESIZE = 2 * 1024 * 1024;
-
-    GETURL = {}
-
-    constructor(props) {
-        super(props);
-        super.initConf();
+export default class Upload {
+    fileURL(filename) {
+        const url = new URL(api.service_file, http.location());
+        url.searchParams.set('filename', filename);
+        return url.href;
     }
 
-    /**
-     * 重写Http类的location指向配置环境
-     * 由于上传在本地服务启动繁琐，选择使用线上
-     * 需要走本地测试，启动上传服务，请查看backend/docs/msGraphHowTo.md文档
-     * @returns {URL}
-     */
-    location = () => {
-        this.GETURL = this.CONF.child[this.CONF.requestUploadName]
-        return `${this.GETURL.protocol || 'http'}://${this.GETURL.host}${this.GETURL.pathname}`;
+    async request(url, options, retry = false) {
+        const headers = new Headers(options.headers);
+        if (url.origin === http.location().origin) headers.set('x-access-token', store.state.user.token);
+        for (let attempt = 0; ; attempt++) {
+            let response;
+            try {
+                response = await fetch(url, {...options, headers, redirect: 'error'});
+            } catch (error) {
+                if (!retry || attempt >= 2) throw error;
+            }
+            if (response && (!retry || attempt >= 2 || (response.status < 500 && response.status !== 429))) {
+                const result = await response.json().catch(() => ({}));
+                if (!response.ok || result.success !== 1) {
+                    const message = typeof result.message === 'string' ? result.message : result.code;
+                    throw new Error(message || response.statusText || `HTTP ${response.status}`);
+                }
+                return result.data;
+            }
+            await new Promise(resolve => setTimeout(resolve, 500 * 2 ** attempt));
+        }
     }
 
-    /**
-     * 上传
-     * @param file File
-     * @returns {Promise<Object>}
-     */
     async on(file) {
-        try {
-            if (!file) throw 'not file';
-            return new Promise((resolve, reject) => {
-                if (file.size <= this.FILESIZE) {
-                    this.uploadDateSmallFile(file).then(res => {
-                        if (res.code >= 1) {
-                            resolve({
-                                code: res.code,
-                                url: res.url,
-                            });
-                            return;
-                        }
-
-                        reject({code: res.code, message: res.message})
-                    }).catch(err => {
-                        reject({code: -1, message: err.message})
-                    })
-                } else {
-                    this.uploadDateLargeFile(file).then(res => {
-                        if (res.code >= 1) {
-                            resolve({
-                                code: res.code,
-                                url: res.url,
-                            });
-                            return;
-                        }
-
-                        reject({code: res.code, message: res.message})
-                    }).catch(err => {
-                        reject({code: -1, message: err.message})
-                    });
-                }
-            });
-        } catch (e) {
-            super.log(e);
-        }
-    }
-
-    /**
-     * 小文件
-     * 2m以内
-     * @param file new File
-     * @returns {Promise<Object>}
-     */
-    uploadDateSmallFile(file) {
-        return new Promise((resolve, reject) => {
-            try {
-                if (!file) {
-                    reject({code: -1, message: 'Missing parameter'})
-                    throw 'Missing parameter';
-                }
-
-                fetch(this.location() + api["service_upload"], {
-                    method: 'PUT',
-                    headers: {
-                        ["Content-Type"]: file.type,
-                        ["Content-Length"]: file.size,
-                        ['x-access-token']: store.state.user.token
-                    },
-                    body: file.slice(0, file.length)
-                }).then(res => res.json()).then(res => {
-                    if (res.err == 1) {
-                        resolve({code: -1, message: res.code});
-                        return;
-                    }
-
-                    resolve({
-                        code: 1,
-                        url: `${this.location()}service/file?filename=${res.data.name}`
-                    })
-                }).catch(err => {
-                    resolve({code: -1, message: err});
-                })
-            } catch (e) {
-                resolve({
-                    code: -1,
-                    message: e
-                });
-            }
-        })
-    }
-
-    /**
-     * 大文件
-     * 超出2m以上
-     * @param file new File
-     * @returns {Promise<String>}
-     */
-    uploadDateLargeFile(file) {
-        return new Promise((resolve, reject) => {
-            try {
-                if (!file) {
-                    reject({code: -1, message: 'Missing parameter'})
-                    throw 'Missing parameter';
-                }
-
-                fetch(this.location() + api["service_uploadBigFile"], {
-                    method: 'POST',
-                    headers: {
-                        ['x-access-token']: store.state.user.token,
-                        ['Content-Type']: "application/json"
-                    },
-                    // body: file.slice(0, file.length)
-                    body: JSON.stringify({
-                        data: {
-                            "size": file.size,
-                            "mimeType": file.type
-                        }
-                    })
-                }).then(res => res.json()).then(async res => {
-                    const sliceSize = 10485760 // 10MiB
-                    const fileSize = file.size
-                    const slices = [...Array(Math.ceil(fileSize / sliceSize)).keys()].map(i => [i * sliceSize, (i + 1) * sliceSize < fileSize ? (i + 1) * sliceSize : fileSize]);
-                    for (const i of slices) {
-                        await fetch(res.data.uploadUrl, {
-                            method: 'PUT',
-                            headers: {
-                                'Content-Length': i[1] - i[0],
-                                'Content-Range': `bytes ${i[0]}-${i[1] - 1}/${fileSize}`
-                            },
-                            body: file.slice(...i),
-                        }).then(async (r) => {
-                            console.log(r.status + ' ' + await r.text() + '\n')
-                            if (r.status > 299)
-                                throw new Error(r.statusText);
-                        }).catch(err => {
-                            throw err;
-                        });
-                    }
-                    resolve({
-                        code: 1,
-                        filename: res.data.name,
-                        url: `${this.location()}service/file?filename=${res.data.name}`
-                    })
-                })
-            } catch (e) {
-                resolve({
-                    code: -1,
-                    message: e
-                });
-            }
-        })
-    }
-
-    /**
-     * 文件详情
-     * @param res update results
-     * @returns {Promise<String>} 文件Url
-     */
-    async service_file(res) {
-        try {
-            const that = this;
-            return new Promise(function (resolve, reject) {
-                if (!res && !res.data || res.error == 1) {
-                    reject({
-                        code: -1,
-                        message: 'Missing parameter'
-                    })
-                    throw res;
-                }
-                resolve({})
-                http.get(api["service_file"], {
-                    params: {
-                        filename: res.data.name,
-                        explain: true
-                    }
-                }).then(detailRes => {
-                    console.log(detailRes.data.size <= this.FILESIZE)
-                    if (detailRes.data.size <= this.FILESIZE) {
-                        resolve({
-                            code: 1,
-                            data: detailRes.data.data
-                        });
-                    } else {
-                        console.log(detailRes.data.downloadURL)
-                        resolve({
-                            code: 1,
-                            data: detailRes.data.downloadURL
-                        });
-                    }
-                }).catch(err => {
-                    reject({
-                        code: -1,
-                        message: err
-                    });
-                })
+        if (!file) throw new Error('Missing file');
+        await http.initConf();
+        const baseURL = http.location();
+        const mimeType = /\.zip$/i.test(file.name) ? 'application/zip' : file.type || 'application/octet-stream';
+        const capabilities = file.size > 0 && file.size <= smallFileLimit &&
+            await this.request(new URL('service/driveUploadCapabilities', baseURL), {method: 'GET'}).catch(() => undefined);
+        const useSmallUpload = file.size <= smallFileLimit && !capabilities?.worker;
+        const result = useSmallUpload
+            ? await this.request(new URL(api.service_upload, baseURL), {
+                method: 'PUT', headers: {'Content-Type': mimeType}, body: file,
             })
-        } catch (e) {
-            super.log(e);
+            : await this.uploadLargeFile(file, mimeType, baseURL);
+
+        return {code: 1, filename: result.name, url: this.fileURL(result.name)};
+    }
+
+    async uploadLargeFile(file, mimeType, baseURL) {
+        const session = await this.request(new URL(api.service_uploadBigFile, baseURL), {
+            method: 'POST', headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({data: {size: file.size, mimeType, useWorker: true}}),
+        });
+        const uploadURL = new URL(session.uploadUrl, baseURL);
+        const completionURL = session.completeUrl && new URL(session.completeUrl, baseURL);
+        const legacyUpload = session.chunkSize === undefined && !completionURL &&
+            uploadURL.protocol === 'https:' && uploadURL.pathname === '/msGraph/upload';
+        const chunkSize = legacyUpload ? legacyChunkSize : session.chunkSize;
+        const validOrigin = completionURL
+            ? completionURL.origin === baseURL.origin && uploadURL.protocol === 'https:'
+            : legacyUpload || uploadURL.origin === baseURL.origin;
+        if (!validOrigin || !Number.isInteger(chunkSize) || chunkSize <= 0)
+            throw new Error('Invalid upload session');
+
+        let offset = 0;
+        while (offset < file.size) {
+            const end = Math.min(offset + chunkSize, file.size);
+            const progress = await this.request(uploadURL, {
+                method: 'PUT',
+                headers: {'Content-Type': 'application/octet-stream', 'Content-Range': `bytes ${offset}-${end - 1}/${file.size}`},
+                body: file.slice(offset, end),
+            }, !legacyUpload);
+            if (legacyUpload) {
+                offset = end;
+                continue;
+            }
+            if (progress.complete)
+                return completionURL ? this.request(completionURL, {method: 'POST'}, true) : progress;
+            if (!Number.isInteger(progress.nextOffset) || progress.nextOffset <= offset || progress.nextOffset >= file.size)
+                throw new Error('The upload did not advance');
+            offset = progress.nextOffset;
         }
+        return session;
     }
 }

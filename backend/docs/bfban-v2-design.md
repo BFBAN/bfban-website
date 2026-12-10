@@ -1055,77 +1055,9 @@ body:		{
 			}
 ```
 
-#### 获取文件	/api/service/file
+#### 上传、获取和管理文件
 
-```javascript
-REQUEST: HTTP GET /api/service/file
-parameters:	filename: string
-			explain?							// get file detail instead of redirect to downloadURL
-            
-RESPONSE: HTTP 302 downloadURL					// explain=unset
-RESPONSE: HTTP 200								// explain=true
-body:		{
-    			data: {
-                    downloadURL: string(url),
-                    size: number,
-                    mimetype: string(mimetype),
-                    filename: string
-                }
-			}
-```
-
-#### 上传小文件	/api/service/upload
-
-```javascript
-REQUEST: HTTP PUT /api/service/upload
-headers:	x-access-token: {{access_token}}	// login required
-			Content-Length: {{file_size}}		// max 2MB
-			Content-Type: {{file_type}}			// mime type
-body:		{{file}}
-RESPONSE: HTTP 201 CREATED
-			{
-    			success: 1, 
-                code: 'upload.success', 
-                data: {
-            		name: {{server_generated_name}},
-            		size: {{file_size}},
-        		}
-			}
-```
-
-#### 上传大文件	/api/service/uploadBigFile
-
-```javascript
-REQUEST: HTTP POST /api/service/uploadBigFile
-headers: x-access-token: {{access_token}}	// login required
-body:		{
-    			data: {
-                    size: {{file_size}}		// max 2GB
-                    mimeType: {{file_type}}
-                }
-			}
-
-RESPONSE: HTTP 200 OK
-body:		{
-            	success: 1, 
-                code: 'upload.success', 
-                data: {
-            		name: {{server_generated_name}},
-            		size: {{file_size}},
-            		uploadUrl: {{server_generated_uploadurl}}, // the url file upload to
-            		expiredAt: {{expried_time}}		// the upload should done in {{expried_time}}s
-        		}
-			}
-
-// then upload the file by slices
-REQUEST: HTTP PUT {{server_generated_uploadurl}}
-headers:	Content-Length: {{slice_length}}		// max 32MB
-			Content-Range: bytes {{cur_start}}-{{cur_end}}/{{file_size}}	 // example bytes 0-31/64
-body:		{{file_slice}}							// must be the size specified above
-```
-
-
-
+文件接口、分片上传和历史 OneDrive 文件的处理方式见 [Google Drive 存储配置](google-drive-storage.md)。
 
 
 ## 实现
@@ -1333,9 +1265,9 @@ Server->User: 201 Created
 
 ​	此服务用于提供bfban查询origin/EA数据的操作，关系到网站的注册绑定，举报，更新玩家信息，高级查询等功能。`services/originAPI/private/`文件夹用于存放内部对Origin/EA无法公开的API，缺少可能会影响到站点的一小部分功能。此服务将会读取目录下config.json中的origin账号，可动态更新
 
-##### msGraph相关
+##### 文件存储
 
-​	此服务用于提供bfban网盘的功能，调用微软GraphAPI实现对Onedrive的存取，关系到网站文件上传下载等功能。为使上传大文件时流量不经过主站、防OneDrive被墙及防止滥用，需要将`service/msGraphAPI/worker.js`部署至cloudflare worker上提供上传大文件的中转，配置文件中的`workerKey`即用于该服务加密文件元数据并在worker脚本中的解密，配置文件中的`workerAddress`即为worker脚本的地址。该服务需要手动完成微软的登录验证以初始化
+新文件由后端接入 [Google Drive API](google-drive-storage.md)。旧部署可保留 [Microsoft Graph 服务](msGraphHowTo.md)，用于读取和删除历史 OneDrive 文件。
 
 ### 公告系统
 

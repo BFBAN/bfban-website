@@ -53,6 +53,10 @@ const config = {
             origin: 'you website domain'
         },
     },
+    googleDrive: {
+        folderId: process.env.GOOGLE_DRIVE_FOLDER_ID,
+        workerOrigin: process.env.GOOGLE_DRIVE_WORKER_ORIGIN,
+    },
     services: {
         // deployment has 3 mode: THREAD, PROCESS, none
         // THREAD mode will start the service as a thread
@@ -62,13 +66,7 @@ const config = {
             deployment: 'THREAD',
             url: 'http://unix://?/pipe/bfban/eaAPI:',
         },
-        msGraphAPI: {
-            deployment: 'PROCESS',
-            url: 'http://localhost:4001',
-            // the onedrive directory's id you want to store files in
-            // https://developer.microsoft.com/zh-cn/graph/graph-explorer
-            baseDirId: '',
-        }
+        // Keep your existing msGraphAPI service here to read and delete historical OneDrive files.
     },
     // DYNAMIC CONFIGURE BEGIN
     supportLanguages: ['zh-CN', 'en-US'],

@@ -122,7 +122,7 @@ function initUserStorageQuota(user, totalStorageQuota, maxTrafficQuota, maxFileN
         else if (userHasRoles(user, ['normal']))
             maxFileNumber = 50;
         else
-            maxTrafficQuota = 0;
+            maxFileNumber = 0;
     const quota = {
         userId: user.id,
         totalStorageQuota,
@@ -137,18 +137,14 @@ function initUserStorageQuota(user, totalStorageQuota, maxTrafficQuota, maxFileN
 }
 
 /** @param {import("../typedef.js").StorageQuota} quota */
-async function updateUserStorageQuota(quota, size) {
+function resetUserStorageQuota(quota) {
     if (Date.now() - quota.prevResetTime.getTime() > 24 * 60 * 60 * 1000) {
         quota.prevResetTime = new Date();
         quota.todayTrafficQuota = 0;
         quota.todayFileNumber = 0;
+        return true;
     }
-    if (quota.todayTrafficQuota + size > quota.maxTrafficQuota
-        || quota.usedStorageQuota + size > quota.totalStorageQuota)
-        return undefined;
-    quota.usedStorageQuota += size;
-    quota.todayTrafficQuota += size;
-    return quota;
+    return false;
 }
 
 export {
@@ -159,5 +155,5 @@ export {
     userShowAttributes,
     userDefaultAttribute,
     initUserStorageQuota,
-    updateUserStorageQuota
+    resetUserStorageQuota
 }

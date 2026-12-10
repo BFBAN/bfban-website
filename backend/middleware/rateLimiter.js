@@ -85,6 +85,13 @@ const statisticsLimiter = rateLimit({
     message: {error: 1, code: 'request.rateLimited', message: 'slow down please.'}
 });
 
+const apiBurstLimiter = rateLimit({
+    windowMs: 60_000,
+    max: 600,
+    keyGenerator: req => req.REAL_IP || req.ip,
+    message: {error: 1, code: 'request.rateLimited', message: 'Slow down please.'},
+});
+
 const batchSearchRateLimiter = rateLimit({                     // 5 normal search request per 1s, 10000 for des/admins 
     windowMs: 60000, 
     max: (req, res)=>{ 
@@ -104,5 +111,6 @@ export {
     viewedRateLimiter,
     captchaRateLimiter,
     statisticsLimiter,
+    apiBurstLimiter,
     batchSearchRateLimiter,
 }
