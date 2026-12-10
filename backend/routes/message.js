@@ -296,9 +296,10 @@ siteEvent.on('action', messageOnSiteEvent);
  * @param to
  * @param {'direct'|'reply'|'banAppeal'|'info'|'warn'|'fatal'|'toAll'|'toAdmins'|'toNormals'|'command'|'...'} type
  * @param content
+ * @param {import('knex').Knex | import('knex').Knex.Transaction} connection
  * */
-async function sendMessage(from, to, type, content) {
-    await db('messages').insert({
+async function sendMessage(from, to, type, content, connection = db) {
+    await connection('messages').insert({
         byUserId: from,
         toUserId: to,
         type: type,
