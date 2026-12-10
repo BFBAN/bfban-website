@@ -3,7 +3,6 @@ import express from "express";
 import swaggerUi from "swagger-ui-express";
 import swaggerJsDoc from "swagger-jsdoc";
 import bodyParser from "body-parser";
-import cookieParser from "cookie-parser";
 import morgan from "morgan";
 
 import config from "./config.js";
@@ -72,7 +71,6 @@ app.use((req, res, next) => {
     next();
 });
 
-app.use(cookieParser());    // should throw it into trash bin
 app.use(morgan((tokens, req, res) => {
     const status = tokens.status(req, res);
     const base = `${tokens.status(req, res)} ${tokens.method(req, res)} ${tokens.url(req, res)} in ${tokens['response-time'](req, res)}ms`;

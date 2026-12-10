@@ -15,6 +15,7 @@ import {ServiceApiError} from "../lib/serviceAPI.js";
 import * as misc from "../lib/misc.js";
 import logger from "../logger.js";
 import {siteEvent} from "../lib/bfban.js";
+import {apiBurstLimiter} from "../middleware/rateLimiter.js";
 
 const router = express.Router();
 
@@ -1697,7 +1698,7 @@ router.get('/verifications', verifyJWT, allowPrivileges(['dev', 'root']), [
  *       200:
  *         description: googleDriveStatus.ok
  */
-router.get('/googleDriveStatus', verifyJWT, allowPrivileges(['root']), async (req, res, next) => {
+router.get('/googleDriveStatus', apiBurstLimiter, verifyJWT, allowPrivileges(['root']), async (req, res, next) => {
     try {
         const data = await drive.checkFolder(config.googleDrive?.folderId);
         res.json({success: 1, code: 'googleDriveStatus.ok', data});

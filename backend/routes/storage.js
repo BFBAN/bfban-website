@@ -11,6 +11,7 @@ import {allowsWorkerRequest, driveWorker, workerUploadURL} from '../lib/googleDr
 import {fileSuffixByMIMEType} from '../lib/misc.js';
 import {checkQuota, storeFile, withUploadQuota} from '../lib/storage.js';
 import {allowPrivileges, forbidPrivileges, verifyJWT} from '../middleware/auth.js';
+import {apiBurstLimiter} from '../middleware/rateLimiter.js';
 
 const router = express.Router();
 const smallLimit = 2 * 1024 * 1024;
@@ -18,7 +19,7 @@ const chunkSize = 8 * 1024 * 1024;
 const largeLimit = 2_000_000_000;
 const driveChunkAlignment = 256 * 1024;
 const filenameQuery = query('filename').isString().isLength({min: 1, max: 64});
-const uploadAuth = [verifyJWT, forbidPrivileges(['blacklisted', 'freezed'])];
+const uploadAuth = [apiBurstLimiter, verifyJWT, forbidPrivileges(['blacklisted', 'freezed'])];
 const readSmallBody = express.raw({type: () => true, limit: smallLimit, inflate: false});
 const readChunkBody = express.raw({type: () => true, limit: chunkSize, inflate: false});
 
@@ -82,7 +83,7 @@ function legacyFile(id, method = 'GET') {
  *       200:
  *         description: quota.ok
  */
-router.get('/myStorageQuota', verifyJWT, handle('quota.error', async (req, res) => {
+router.get('/myStorageQuota', apiBurstLimiter, verifyJWT, handle('quota.error', async (req, res) => {
     const data = await withUploadQuota(req.user, (_trx, quota) => quota);
     res.json({success: 1, code: 'quota.ok', data});
 }));
@@ -96,7 +97,7 @@ router.get('/myStorageQuota', verifyJWT, handle('quota.error', async (req, res) 
  *       200:
  *         description: myFiles.ok
  */
-router.get('/myFiles', verifyJWT, [
+router.get('/myFiles', apiBurstLimiter, verifyJWT, [
     query('limit').optional().isInt({min: 0, max: 200}).toInt(),
     query('skip').optional().isInt({min: 0}).toInt(),
     query('order').optional().isIn(['asc', 'desc']),
@@ -120,7 +121,7 @@ router.get('/myFiles', verifyJWT, [
  *       200:
  *         description: files.ok
  */
-router.post('/files', verifyJWT, allowPrivileges(['root', 'dev']), [
+router.post('/files', apiBurstLimiter, verifyJWT, allowPrivileges(['root', 'dev']), [
     body('data').optional().isObject(),
     body('data.userId').optional().isInt({min: 0}).toInt(),
     body('data.createTimeFrom').optional().isInt({min: 0}).toInt(),
@@ -157,7 +158,7 @@ router.post('/files', verifyJWT, allowPrivileges(['root', 'dev']), [
  *       200:
  *         description: deleteFile.ok
  */
-router.get('/file', filenameQuery, validate('file.bad'), handle('file.error', async (req, res) => {
+router.get('/file', apiBurstLimiter, filenameQuery, validate('file.bad'), handle('file.error', async (req, res) => {
     const fileItem = await db('storage_items').where({filename: req.query.filename}).first();
     if (!fileItem) return fail(res, 404, 'file.notFound');
 
@@ -242,7 +243,7 @@ router.get('/driveUploadCapabilities', handle('upload.error', async (_req, res) 
     res.set('Cache-Control', 'no-store').json({success: 1, code: 'upload.capabilities', data: {worker: !!driveWorker()}});
 }));
 
-router.delete('/file', verifyJWT, allowPrivileges(['root', 'dev', 'super']),
+router.delete('/file', apiBurstLimiter, verifyJWT, allowPrivileges(['root', 'dev', 'super']),
     body('filename').isString().isLength({min: 1, max: 64}), validate('deleteFile.bad'),
     handle('deleteFile.error', async (req, res) => {
         const file = await db('storage_items').where({filename: req.body.filename}).first();
@@ -285,9 +286,11 @@ router.put('/upload', uploadAuth, [
     header('Content-Type').isMimeType(),
 ], validate('upload.bad'), readSmallBody, handle('upload.error', async (req, res) => {
     const mimeType = req.get('Content-Type');
+    const contentLength = req.get('Content-Length');
+    if (typeof mimeType !== 'string' || typeof contentLength !== 'string') return fail(res, 400, 'upload.bad');
     const suffix = fileSuffixByMIMEType(mimeType);
     if (!suffix) return fail(res, 415, 'upload.unsupport', 'Unsupported media type');
-    const size = Number(req.get('Content-Length'));
+    const size = Number(contentLength);
     if (!Buffer.isBuffer(req.body) || req.body.length !== size) return fail(res, 400, 'upload.bad');
 
     const name = generatedFilename(suffix);
@@ -384,6 +387,7 @@ router.put('/uploadBigFile/:filename', uploadAuth, [
     header('Content-Range').matches(/^bytes \d{1,10}-\d{1,10}\/\d{1,10}$/),
 ], validate('upload.bad'), readChunkBody, handle('uploadBigFile.error', async (req, res) => {
     const range = req.get('Content-Range');
+    if (typeof range !== 'string') return fail(res, 400, 'upload.badRange');
     const [start, end, total] = range.match(/\d+/g).map(Number);
     const length = end - start + 1;
     if (start > end || end >= total || !Buffer.isBuffer(req.body) || req.body.length !== length ||

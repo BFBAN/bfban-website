@@ -10,7 +10,7 @@ import {allowPrivileges, forbidPrivileges, forbidVisitTypes, verifyJWT, verifyOp
 import {cheatMethodsSanitizer, handleRichTextInput} from "../lib/user.js";
 import {siteEvent, stateMachine} from "../lib/bfban.js";
 import {userHasRoles} from "../lib/auth.js";
-import {batchSearchRateLimiter, commentRateLimiter, viewedRateLimiter} from "../middleware/rateLimiter.js";
+import {apiBurstLimiter, batchSearchRateLimiter, commentRateLimiter, viewedRateLimiter} from "../middleware/rateLimiter.js";
 import {texCoincidenceRatio, textSimilarityDiff} from "../lib/textDiff.js";
 import serviceApi, {ServiceApiError} from "../lib/serviceAPI.js";
 import logger from "../logger.js";
@@ -816,7 +816,7 @@ router.post('/reportById', verifyJWT, verifyCaptcha, forbidPrivileges(['freezed'
  *       400:
  *         description: viewed.bad
  */
-router.get('/timeline', verifyOptionalJWT, [checkquery('dbId').optional().isInt({min: 0}), checkquery('userId').optional().isInt({min: 0}), checkquery('personaId').optional().isInt({min: 0}), checkquery('skip').optional().isInt({min: 0}), checkquery('limit').optional().isInt({
+router.get('/timeline', apiBurstLimiter, verifyOptionalJWT, [checkquery('dbId').optional().isInt({min: 0}), checkquery('userId').optional().isInt({min: 0}), checkquery('personaId').optional().isInt({min: 0}), checkquery('skip').optional().isInt({min: 0}), checkquery('limit').optional().isInt({
     min: 0,
     max: 100
 }), checkquery('order').optional().isIn(['asc', 'desc']), checkquery('subject').optional().isIn(['report', 'reply', 'judgement', 'banAppeal'])], /** @type {(req:express.Request, res:express.Response, next:express.NextFunction)} */
@@ -910,7 +910,7 @@ async (req, res, next) => {
  *       200:
  *         description: timeline.item.ok
  */
-router.get('/timeline/item', verifyOptionalJWT, [
+router.get('/timeline/item', apiBurstLimiter, verifyOptionalJWT, [
     checkquery('id').isInt({min: 0}),
 ], async (req, res, next) => {
     try {
@@ -1416,7 +1416,7 @@ router.post('/restoreAdmin', verifyJWT, allowPrivileges(['admin_']),
  *       201:
  *         description: banAppeal.success
  */
-router.post('/banAppeal', verifyJWT, forbidPrivileges(['freezed', 'blacklisted']), commentRateLimiter.limiter([{
+router.post('/banAppeal', apiBurstLimiter, verifyJWT, forbidPrivileges(['freezed', 'blacklisted']), commentRateLimiter.limiter([{
     roles: ['admin', 'super', 'root', 'dev', 'bot'],
     value: 0
 }]), [checkbody('data.toPlayerId').isInt({min: 0}), checkbody('data.content').isString().trim().isLength({
