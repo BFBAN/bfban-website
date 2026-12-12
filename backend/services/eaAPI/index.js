@@ -12,7 +12,6 @@ import {
 
 import { svcConfig, logger, configUpdated } from "./infrastruc.js";
 import { OriginClient, OriginClientCluster, EaApiMethods, EaApiError } from "./originAPI.js";
-import {exactEaName, lookupBfvRobotPlayer} from "./bfvrobot-player.js";
 import "./private/privateAPIs.js";    // inject private methods to OriginClient
 
 process.on('uncaughtException', (err)=> {
@@ -75,28 +74,6 @@ configUpdated.on('updated', ()=>{
 });
 
 
-const getEaProfile = userId => cluster.invokeMethod(EaApiMethods.getInfoByUserId, userId);
-
-async function getBfvRobotProfile(query) {
-    try {
-        return await lookupBfvRobotPlayer(query, getEaProfile);
-    } catch {
-        throw new EaApiError(503, null, 'Player identity lookup temporarily unavailable');
-    }
-}
-
-async function searchNamedPlayers(name) {
-    const players = await cluster.invokeMethod(EaApiMethods.searchUserNameEA, name);
-    if (name.endsWith('*') || /^\d+$/.test(name) || players.some(player => exactEaName(player.displayName, name))) return players;
-    const profile = await getBfvRobotProfile({name});
-    if (!profile) return players;
-    return [{
-        personaId: Number(profile.personaId),
-        pidId: Number(profile.userId),
-        displayName: profile.username,
-    }, ...players.filter(player => String(player.pidId) !== String(profile.userId))].slice(0, 20);
-}
-
 app.get('/searchUser', [
     checkOneOf([
         checkquery('name').isString().isLength({min: 0, max: 64}).isAlphanumeric('en-US', {ignore: '_-'}),
@@ -110,8 +87,7 @@ async (req, res, next)=>{
     try {
         let userId;
         if(req.query.name) {
-                userId = (await searchNamedPlayers(req.query.name))
-                .find(player => exactEaName(player.displayName, req.query.name))?.pidId;
+                userId = await cluster.invokeMethod(EaApiMethods.searchUserNameEA, req.query.name).then(r=>r[0]?.pidId);
         } else
             userId = await cluster.invokeMethod(EaApiMethods.searchUserEmail, req.query.email);
 
@@ -133,7 +109,7 @@ async (req, res, next)=>{
     if(!EaApiMethods.searchUserNameEA)
         return res.status(501).json({error: 1, code: 'searchUsers.notImplement', message: 'not implement feature'});
     try {
-        const users = await searchNamedPlayers(req.query.name)
+        const users = await cluster.invokeMethod(EaApiMethods.searchUserNameEA, req.query.name)
         .then(r=>r.map(i=>{
             return {personaId: i.personaId, userId: i.pidId, name: i.displayName};
         }));
@@ -156,14 +132,7 @@ async (req, res, next)=>{
         return res.status(400).json({error: 1, code: 'userInfo.bad', message: validateErr.array()});
     try {
         if (req.query.personaId) {
-            let info;
-            try {
-                info = await cluster.invokeMethod(EaApiMethods.getInfoByPersonaId, req.query.personaId);
-            } catch (error) {
-                if (!(error instanceof EaApiError) || ![403, 404].includes(error.statusCode)) throw error;
-                info = await getBfvRobotProfile({personaId: req.query.personaId});
-            }
-            if (!info) return res.status(404).json({error: 1, code: 'userInfo.notFound'});
+            const info = await cluster.invokeMethod(EaApiMethods.getInfoByPersonaId, req.query.personaId);
             return res.status(200).json({success: 1, code: 'userInfo.ok', data: info});
         } else if (req.query.userId) {
             const info = await cluster.invokeMethod(EaApiMethods.getInfoByUserId, req.query.userId);
@@ -225,8 +194,6 @@ app.use((err, req, res, next)=>{    // error handler
         switch(err.statusCode) {
         case 400:
             return res.status(400).json({error: 1, code: 'server.reqestError', message: err.body});
-        case 503:
-            return res.status(503).json({error: 1, code: 'player.lookupUnavailable'});
         default:
             return res.status(500).json({error: 1, code: 'server.error', message: err.message});
         }

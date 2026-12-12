@@ -518,17 +518,15 @@ async (req, res, next) => {
         //         message: 'The content you submitted contains spam, please revise it'
         //     });
 
-        const originName = req.body.data.originName.trim();
-        let profile;
-        try {
-            const {data: originUserId} = await serviceApi('eaAPI', '/searchUser').query({name: originName}).get();
-            if (originUserId)
-                ({data: profile} = await serviceApi('eaAPI', '/userInfo').query({userId: originUserId}).get());
-        } catch (error) {
-            if (!(error instanceof ServiceApiError) || error.statusCode !== 404) throw error;
-        }
-        if (!profile || profile.username.toLowerCase() !== originName.toLowerCase())
-            return res.status(404).json({error: 1, code: 'report.notFound', message: 'Report user not found.'});
+        // const originUserId = await raceGetOriginUserId(req.body.data.originName);
+        const originUserId = await serviceApi('eaAPI', '/searchUser').query({name: req.body.data.originName}).get().then(r => r.data);
+        if (!originUserId) return res.status(403).json({
+            error: 1,
+            code: 'report.notFound',
+            message: 'Report user not found.'
+        });
+        /** @type {{username:string, personaId:string, userId:string}} */
+        const profile = await serviceApi('eaAPI', '/userInfo').query({userId: originUserId}).get().then(r => r.data);
 
         // now the user being reported is found
         let avatarLink;
@@ -661,7 +659,7 @@ router.post('/reportById', verifyJWT, verifyCaptcha, forbidPrivileges(['freezed'
         checkbody('data.game').isIn(config.supportGames),
         checkOneof([
             checkbody('data.originUserId').isInt({min: 0}),
-            checkbody('data.originPersonaId').isInt({min: 0})
+            checkbody('data.originPersonaId').isInt({min: 0}) // cuurently not support
         ]),
         checkbody('data.cheatMethods').isArray().custom(cheatMethodsSanitizer),
         checkbody('data.videoLink').optional({checkFalsy: true}).isURL(),
@@ -692,7 +690,7 @@ router.post('/reportById', verifyJWT, verifyCaptcha, forbidPrivileges(['freezed'
                     });
                 }
             } catch (err) {
-                if (err instanceof ServiceApiError && err.statusCode === 404) return res.status(404).json({
+                if (err.message.includes('Bad Response:')) return res.status(404).json({
                     error: 1,
                     code: 'reportById.notFound',
                     message: 'no such player.'
