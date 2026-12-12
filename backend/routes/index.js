@@ -1201,18 +1201,22 @@ router.get('/advanceSearch', verifyJWT, forbidPrivileges(['blacklisted', 'freeze
             if (!validateErr.isEmpty())
                 return res.status(400).json({error: 1, code: 'advSearch.bad', message: validateErr.array()});
 
-            const svResponses = await Promise.all([
-                serviceApi('eaAPI', '/searchUsers').query({name: encodeURIComponent(req.query.param)}).get(),
-                serviceApi('eaAPI', '/searchUsers').query({name: encodeURIComponent(req.query.param) + '*'}).get(),
-            ]);
-            /** @type {import("../typedef.js").EAUserInfo} */
-            const exact = svResponses[0].data[0];
-            /** @type {import("../typedef.js").EAUserInfo[]} */
-            const similars = svResponses[1].data.filter(i => exact?.userId !== i.userId).slice(0, 10);
+            const {data: players} = await serviceApi('eaAPI', '/searchUsers').query({name: req.query.param}).get();
+            let exact = players.find(player => typeof player.name === 'string' &&
+                player.name.toLowerCase() === req.query.param.toLowerCase());
+            if (!exact && /^[1-9]\d{0,15}$/.test(req.query.param)) {
+                try {
+                    const {data} = await serviceApi('eaAPI', '/userInfo').query({personaId: req.query.param}).get();
+                    exact = {name: data.username, personaId: data.personaId, userId: data.userId};
+                } catch (error) {
+                    if (!(error instanceof ServiceApiError) || error.statusCode !== 404) throw error;
+                }
+            }
+            const similars = players.filter(player => String(exact?.userId) !== String(player.userId)).slice(0, 10);
 
             const result = {success: 1, code: 'advanceSearch.ok', data: {}};
             if (exact) {
-                const avatarRes = await serviceApi('eaAPI', '/userAvatar').query({userId: exact.userId}).get();
+                const avatarRes = await serviceApi('eaAPI', '/userAvatar').query({userId: exact.userId}).get().catch(() => undefined);
                 /** @type {import("../typedef.js").Player} */
                 const record = await db.select('*').from('players').where({
                     originUserId: exact.userId,
@@ -1226,7 +1230,7 @@ router.get('/advanceSearch', verifyJWT, forbidPrivileges(['blacklisted', 'freeze
                     originName: exact.name,
                     originPersonaId: exact.personaId,
                     originUserId: exact.userId,
-                    avatarLink: avatarRes.data,
+                    avatarLink: avatarRes?.data,
                     record: record,
                 };
                 pushOriginNameLog(exact.name, exact.userId, exact.personaId).catch(err => {
@@ -1249,17 +1253,17 @@ router.get('/advanceSearch', verifyJWT, forbidPrivileges(['blacklisted', 'freeze
                         originName: i.name,
                         originPersonaId: i.personaId,
                         originUserId: i.userId,
-                        record: records.find(j => j.originUserId === i.userId)
+                        record: records.find(j => String(j.originUserId) === String(i.userId))
                     };
                 });
             } else
                 result.data.similars = [];
 
-            return res.status(200).setHeader('Cache-Control', 'public, max-age=30').json(result);
+            return res.status(200).setHeader('Cache-Control', 'private, no-store').json(result);
         } catch (err) {
             if (err instanceof ServiceApiError) {
                 logger.error(`ServiceApiError ${err.statusCode} ${err.message}`, err.body, err.statusCode > 0 ? err.stack : '');
-                return res.status(err.statusCode === 501 ? 501 : 500).json({
+                return res.status([501, 503].includes(err.statusCode) ? err.statusCode : 500).json({
                     error: 1,
                     code: err.statusCode === 501 ? 'advSearch.bad' : 'advanceSearch.error',
                     message: err.message
