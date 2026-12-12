@@ -399,6 +399,9 @@ export default new application({
   },
   methods: {
     loadData() {
+      const {originName} = this.$route.query;
+      if (typeof originName === 'string' && /^[A-Za-z0-9_-]{4,32}$/.test(originName))
+        this.tabs.list[0].formItem.originName = originName;
       util.initUtil().then(res => {
         this.cheatMethodsGlossary = res.cheatMethodsGlossary;
         this.games = res.gameName;
@@ -621,7 +624,7 @@ export default new application({
 
       this.spinShow = true;
 
-      switch (formData.type) {
+      switch (data.type) {
         case "originUserId":
           url = api["player_reportById"];
           formData.data.originUserId = originUserId
