@@ -11,6 +11,7 @@ import {allowPrivileges, forbidPrivileges, verifyJWT} from "../middleware/auth.j
 import {advSearchRateLimiter, normalSearchRateLimiter, statisticsLimiter} from "../middleware/rateLimiter.js";
 import logger from "../logger.js";
 import serviceApi, {ServiceApiError} from "../lib/serviceAPI.js";
+import {findRecordedEaPlayer} from "../lib/eaPlayer.js";
 import {pushOriginNameLog} from "./player.js";
 import {getGravatarAvatar} from "../lib/gravatar.js";
 import {achievementConfig, handleAchievemenMapToArray} from "./user_achievements.js";
@@ -1201,18 +1202,26 @@ router.get('/advanceSearch', verifyJWT, forbidPrivileges(['blacklisted', 'freeze
             if (!validateErr.isEmpty())
                 return res.status(400).json({error: 1, code: 'advSearch.bad', message: validateErr.array()});
 
-            const svResponses = await Promise.all([
-                serviceApi('eaAPI', '/searchUsers').query({name: encodeURIComponent(req.query.param)}).get(),
-                serviceApi('eaAPI', '/searchUsers').query({name: encodeURIComponent(req.query.param) + '*'}).get(),
-            ]);
+            const name = req.query.param;
+            const {data: users} = await serviceApi('eaAPI', '/searchUsers').query({name}).get();
             /** @type {import("../typedef.js").EAUserInfo} */
-            const exact = svResponses[0].data[0];
+            let exact = users.find(user => user.name.toLowerCase() === name.toLowerCase());
+            if (!exact) {
+                const known = await findRecordedEaPlayer({name});
+                if (known) exact = {name: known.username, userId: Number(known.userId), personaId: Number(known.personaId)};
+            }
             /** @type {import("../typedef.js").EAUserInfo[]} */
-            const similars = svResponses[1].data.filter(i => exact?.userId !== i.userId).slice(0, 10);
+            const similars = users.filter(i => exact?.userId !== i.userId).slice(0, 10);
 
             const result = {success: 1, code: 'advanceSearch.ok', data: {}};
             if (exact) {
-                const avatarRes = await serviceApi('eaAPI', '/userAvatar').query({userId: exact.userId}).get();
+                const avatarLink = await serviceApi('eaAPI', '/userAvatar').query({userId: exact.userId}).get()
+                    .then(response => response.data)
+                    .catch(err => {
+                        if (!(err instanceof ServiceApiError)) throw err;
+                        logger.warn('advanceSearch: EA avatar unavailable');
+                        return undefined;
+                    });
                 /** @type {import("../typedef.js").Player} */
                 const record = await db.select('*').from('players').where({
                     originUserId: exact.userId,
@@ -1226,7 +1235,7 @@ router.get('/advanceSearch', verifyJWT, forbidPrivileges(['blacklisted', 'freeze
                     originName: exact.name,
                     originPersonaId: exact.personaId,
                     originUserId: exact.userId,
-                    avatarLink: avatarRes.data,
+                    avatarLink,
                     record: record,
                 };
                 pushOriginNameLog(exact.name, exact.userId, exact.personaId).catch(err => {

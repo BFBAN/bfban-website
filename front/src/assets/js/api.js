@@ -8,6 +8,7 @@ export default class Api {
             "siteStats": "siteStats",
             "admins": "admins",
             "search": "search",
+            "advanceSearch": "advanceSearch",
             "player": "player",
             "captcha": "captcha",
             "statistics": "statistics",

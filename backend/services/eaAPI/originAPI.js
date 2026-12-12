@@ -318,7 +318,7 @@ class OriginClient {
             }).json();
             if (response.personas && response.personas.persona) {
                 const result = response.personas.persona[0];
-                if (result.namespaceName !== "cem_ea_id") {
+                if (result.namespaceName !== "cem_ea_id" || String(result.personaId) !== String(personaId)) {
                     throw new EaApiError(404, response, `${this.tag} Not Found Player In ea`);
                 }
 
@@ -347,24 +347,56 @@ class OriginClient {
         }
     }
 
+    async getIdentityByName(name) {
+        await this.checkSelfTokenValid(true);
+        const url = `${gateway_url}/proxy/identity/personas`;
+        const { body, statusCode } = await got.get(url, {
+            searchParams: { displayName: name, namespaceName: 'cem_ea_id' },
+            headers: {
+                Authorization: `Bearer ${this.tokens.access_token}`,
+                'X-Expand-Results': 'true',
+                'X-Origin-Platform': 'PCWIN',
+            },
+            responseType: 'json',
+            throwHttpErrors: false,
+            timeout: { request: 3000 },
+            retry: { limit: 0 },
+        });
+        if (statusCode === 404 || (statusCode === 403 && body?.error === 'insufficient_scope'))
+            return null;
+        if (statusCode !== 200)
+            throw new EaApiError(statusCode, null, 'EA identity lookup failed');
+
+        const matches = body?.personas?.persona;
+        if (!Array.isArray(matches) || matches.length !== 1)
+            return null;
+        const player = matches[0];
+        if (player?.namespaceName !== 'cem_ea_id' || typeof player.displayName !== 'string' ||
+            player.displayName.toLowerCase() !== name.toLowerCase())
+            return null;
+        return {
+            displayName: player.displayName,
+            pidId: Number(player.pidId),
+            personaId: Number(player.personaId),
+        };
+    }
+
     /** @returns {Promise<{username:string, personaId:string, userId:string}>} */
     async getInfoByUserId(userId, api_urls=origin_api_urls) {
         const url     = 'https://service-aggregation-layer.juno.ea.com/graphql';
         const t_start = Date.now();
 
-        // 确保 userId 是数字或数字字符串
-        const pd = Number(userId);
-        if (!Number.isFinite(pd)) {
-            throw new EaApiError(500, null, `[${this.tag}] GraphQL error`);
+        const pd = String(userId);
+        if (!/^[1-9]\d{0,15}$/.test(pd)) {
+            throw new EaApiError(400, null, 'Invalid EA user ID');
         }
         try {
             // 确保 token 有效
             await this.checkSelfTokenValid(true);
 
-            // 直接在 query 文本里插入数字 pd
             const query = `
-      query {
-        playerByPd(pd: ${pd}) {
+      query GetPlayer($pd: ID!) {
+        playerByPd(pd: $pd) {
           displayName
           pd
           psd
@@ -381,8 +413,9 @@ class OriginClient {
                     'x-client-id':   'EAX-JUNO-CLIENT',
                     'User-Agent':    EA_APP_UA,
                 }),
-                json: { query },
+                json: { query, variables: { pd } },
                 responseType: 'json',
+                timeout: { request: 5000 },
             });
 
             // GraphQL 层错误
@@ -399,8 +432,11 @@ class OriginClient {
             const personaId = String(player.psd);
             const returnedPd= player.pd;  // 通常也是字符串或数字
 
-            if (!username) {
+            if (typeof username !== 'string' || !username.trim()) {
                 throw new EaApiError(404, null, `[${this.tag}] Player ${pd} has no displayName`);
+            }
+            if (String(returnedPd) !== pd || !/^[1-9]\d{0,15}$/.test(personaId)) {
+                throw new EaApiError(502, null, 'EA returned inconsistent player identifiers');
             }
 
             return {

@@ -87,7 +87,8 @@ async (req, res, next)=>{
     try {
         let userId;
         if(req.query.name) {
-                userId = await cluster.invokeMethod(EaApiMethods.searchUserNameEA, req.query.name).then(r=>r[0]?.pidId);
+            const { exact } = await cluster.invokeMethod(EaApiMethods.searchPlayerIdentities, req.query.name, { exactOnly: true });
+            userId = exact?.userId;
         } else
             userId = await cluster.invokeMethod(EaApiMethods.searchUserEmail, req.query.email);
 
@@ -109,10 +110,8 @@ async (req, res, next)=>{
     if(!EaApiMethods.searchUserNameEA)
         return res.status(501).json({error: 1, code: 'searchUsers.notImplement', message: 'not implement feature'});
     try {
-        const users = await cluster.invokeMethod(EaApiMethods.searchUserNameEA, req.query.name)
-        .then(r=>r.map(i=>{
-            return {personaId: i.personaId, userId: i.pidId, name: i.displayName};
-        }));
+        const { exact, similar } = await cluster.invokeMethod(EaApiMethods.searchPlayerIdentities, req.query.name);
+        const users = exact ? [exact, ...similar] : similar;
         return res.status(200).json({success: 1, code: 'searchUsers.ok', data: users})
     } catch(err) {
         next(err);
@@ -143,6 +142,8 @@ async (req, res, next)=>{
     } catch(err) {
         if(err instanceof EaApiError && err.statusCode==404)
             return res.status(404).json({error: 1, code: 'userInfo.notFound', message: 'not found'});
+        if(req.query.personaId && err instanceof EaApiError && err.statusCode === 403)
+            return res.status(503).json({error: 1, code: 'userInfo.unavailable', message: 'EA persona lookup is unavailable'});
         next(err);
     }
 });

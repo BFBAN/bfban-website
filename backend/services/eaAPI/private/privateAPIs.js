@@ -36,6 +36,7 @@ async function searchUserNameEA(username) {
             },
             responseType: 'json',
             throwHttpErrors: false,
+            timeout: { request: 5000 },
         });
 
         if (body.errors?.length)
@@ -64,3 +65,33 @@ async function searchUserNameEA(username) {
 // inject methods
 OriginClient.prototype.searchUserNameEA = searchUserNameEA;
 EaApiMethods.searchUserNameEA = searchUserNameEA;
+
+async function searchPlayerIdentities(input, { exactOnly = false } = {}) {
+    const name = input.trim().replace(/\*+$/, '');
+    if (!name) return { exact: null, similar: [] };
+
+    const matches = await this.searchUserNameEA(name);
+    const isExact = player => player.displayName?.toLowerCase() === name.toLowerCase();
+    const indexed = matches.filter(isExact);
+    const candidate = indexed.length === 1 ? indexed[0] : await this.getIdentityByName(name);
+    let exact = null;
+    if (candidate && Number.isSafeInteger(candidate.pidId) && candidate.pidId > 0 &&
+        Number.isSafeInteger(candidate.personaId) && candidate.personaId > 0) {
+        try {
+            const current = await this.getInfoByUserId(candidate.pidId);
+            if (String(current.userId) === String(candidate.pidId) &&
+                String(current.personaId) === String(candidate.personaId) &&
+                current.username.toLowerCase() === name.toLowerCase()) {
+                exact = { name: current.username, userId: candidate.pidId, personaId: candidate.personaId };
+            }
+        } catch (err) {
+            if (!(err instanceof EaApiError && err.statusCode === 404)) throw err;
+        }
+    }
+    const similar = exactOnly ? [] : matches
+        .filter(player => !isExact(player) && player.pidId !== exact?.userId)
+        .map(player => ({ personaId: player.personaId, userId: player.pidId, name: player.displayName }));
+    return { exact, similar };
+}
+
+EaApiMethods.searchPlayerIdentities = searchPlayerIdentities;

@@ -65,7 +65,8 @@ CREATE TABLE IF NOT EXISTS `name_logs` (
   `toTime` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`) USING BTREE,
   KEY `originUserId` (`originUserId`) USING BTREE,
-  KEY `originUserName` (`originName`) USING BTREE
+  KEY `originUserName` (`originName`) USING BTREE,
+  KEY `originPersonaId` (`originPersonaId`) USING BTREE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 -- 数据导出被取消选择。

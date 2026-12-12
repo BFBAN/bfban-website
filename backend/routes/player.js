@@ -13,6 +13,7 @@ import {userHasRoles} from "../lib/auth.js";
 import {apiBurstLimiter, batchSearchRateLimiter, commentRateLimiter, viewedRateLimiter} from "../middleware/rateLimiter.js";
 import {texCoincidenceRatio, textSimilarityDiff} from "../lib/textDiff.js";
 import serviceApi, {ServiceApiError} from "../lib/serviceAPI.js";
+import {findRecordedEaPlayer, getEaPlayer, getEaPlayerByPersonaId} from "../lib/eaPlayer.js";
 import logger from "../logger.js";
 import {SpamFormData, verifyDuplicateContent} from "../lib/akismet.js";
 import {getGravatarAvatar} from "../lib/gravatar.js";
@@ -518,15 +519,20 @@ async (req, res, next) => {
         //         message: 'The content you submitted contains spam, please revise it'
         //     });
 
-        // const originUserId = await raceGetOriginUserId(req.body.data.originName);
-        const originUserId = await serviceApi('eaAPI', '/searchUser').query({name: req.body.data.originName}).get().then(r => r.data);
-        if (!originUserId) return res.status(403).json({
+        const name = req.body.data.originName;
+        let profile;
+        try {
+            const {data: userId} = await serviceApi('eaAPI', '/searchUser').query({name}).get();
+            profile = await getEaPlayer({userId});
+        } catch (err) {
+            if (!(err instanceof ServiceApiError && err.statusCode === 404)) throw err;
+            profile = await findRecordedEaPlayer({name});
+        }
+        if (!profile || profile.username.toLowerCase() !== name.toLowerCase()) return res.status(404).json({
             error: 1,
             code: 'report.notFound',
             message: 'Report user not found.'
         });
-        /** @type {{username:string, personaId:string, userId:string}} */
-        const profile = await serviceApi('eaAPI', '/userInfo').query({userId: originUserId}).get().then(r => r.data);
 
         // now the user being reported is found
         let avatarLink;
@@ -658,8 +664,8 @@ router.post('/reportById', verifyJWT, verifyCaptcha, forbidPrivileges(['freezed'
     [
         checkbody('data.game').isIn(config.supportGames),
         checkOneof([
-            checkbody('data.originUserId').isInt({min: 0}),
-            checkbody('data.originPersonaId').isInt({min: 0}) // cuurently not support
+            checkbody('data.originUserId').isInt({min: 1}),
+            checkbody('data.originPersonaId').isInt({min: 1})
         ]),
         checkbody('data.cheatMethods').isArray().custom(cheatMethodsSanitizer),
         checkbody('data.videoLink').optional({checkFalsy: true}).isURL(),
@@ -679,9 +685,9 @@ router.post('/reportById', verifyJWT, verifyCaptcha, forbidPrivileges(['freezed'
             let profile;
             try {
                 if (originPersonaId) {
-                    profile = await serviceApi('eaAPI', '/userInfo').query({personaId: originPersonaId}).get().then(r => r.data);
+                    profile = await getEaPlayerByPersonaId(originPersonaId);
                 } else if (originUserId) {
-                    profile = await serviceApi('eaAPI', '/userInfo').query({userId: originUserId}).get().then(r => r.data);
+                    profile = await getEaPlayer({userId: originUserId});
                 } else {
                     return res.status(400).json({
                         error: 1,
@@ -690,7 +696,7 @@ router.post('/reportById', verifyJWT, verifyCaptcha, forbidPrivileges(['freezed'
                     });
                 }
             } catch (err) {
-                if (err.message.includes('Bad Response:')) return res.status(404).json({
+                if (err instanceof ServiceApiError && err.statusCode === 404) return res.status(404).json({
                     error: 1,
                     code: 'reportById.notFound',
                     message: 'no such player.'
@@ -1213,7 +1219,7 @@ async (req, res, next) => {
         const tmp = await db.select('*').from('players').where(key, '=', val).first();
         if (!tmp) return res.status(404).json({error: 1, code: 'update.notFound', message: 'no such player'});
         const originPersonaId = tmp.originPersonaId;
-        const profile = await serviceApi('eaAPI', '/userInfo').query({personaId: originPersonaId}).get().then(r => r.data);
+        const profile = await getEaPlayerByPersonaId(originPersonaId);
         let avatarLink = tmp.avatarLink;
         if (userHasRoles(req.user, ['admin', 'super', 'root', 'dev']) && req.query.blockAvatar) {
             if (req.query.blockAvatar === 'true') avatarLink = 'https://secure.download.dm.origin.com/production/avatar/prod/1/599/208x208.JPEG#BLOCKED'; else avatarLink = await serviceApi('eaAPI', '/userAvatar').query({userId: profile.userId}).get().then(r => r.data);
