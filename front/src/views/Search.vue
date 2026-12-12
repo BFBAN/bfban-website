@@ -359,6 +359,19 @@
                   :current="skip.player"
                   :total="total.player"/>
           </Card>
+          <Card dis-hover class="list" :padding="10" v-else-if="eaPlayer">
+            <Row :gutter="10" align="middle" type="flex">
+              <Col><Avatar :src="eaPlayer.avatarLink" icon="ios-person" /></Col>
+              <Col flex="1"><ExposedName>{{ eaPlayer.originName }}</ExposedName>
+                <div>EA · {{ eaPlayer.originPersonaId }}</div>
+              </Col>
+              <Col>
+                <Button :to="{name: 'report', query: {originName: eaPlayer.originName}}">
+                  {{ $t('basic.button.report') }}
+                </Button>
+              </Col>
+            </Row>
+          </Card>
           <Card dis-hover class="list" :padding="10" v-else align="center">
             <Empty></Empty>
           </Card>
@@ -489,7 +502,7 @@
 </template>
 
 <script>
-import {api, application, http, storage} from "@/assets/js";
+import {api, application, http, http_token, storage} from "@/assets/js";
 
 import OcrWidget from "@/components/OcrWidget";
 import PrivilegesTag from "@/components/PrivilegesTag";
@@ -507,6 +520,7 @@ export default new application({
     return {
       modalSpinShow: false,
       searchPosting: false,
+      eaPlayer: null,
 
       // Search box and search history
       searchValue: {
@@ -758,8 +772,9 @@ export default new application({
       }
 
       this.modalSpinShow = true;
+      this.eaPlayer = null;
 
-      http.get(api["search"], {params: data}).then(res => {
+      http.get(api["search"], {params: data}).then(async res => {
         const d = res.data;
         let notRepeat = false;
 
@@ -784,8 +799,17 @@ export default new application({
           this.result[this.searchTypeValue] = d.data;
           this.total[this.searchTypeValue] = d.total;
 
-          if (d.data.length <= 0)
-            this.$Message.info(this.$i18n.t('search.notExist'))
+          if (d.data.length === 0 && data.type === 'player' && !data.skip && this.isLogin &&
+              /^[A-Za-z0-9_-]{4,32}$/.test(param)) {
+            const reply = await http_token.get(api.advanceSearch, {params: {param}});
+            if (reply.data.success === 1) this.eaPlayer = reply.data.data.exact;
+            else {
+              this.$Message.error(this.$t(`basic.tip['${reply.data.code}']`));
+              return;
+            }
+          }
+          if (d.data.length === 0 && !this.eaPlayer)
+            this.$Message.info(this.$i18n.t('search.notExist'));
           return;
         }
 
